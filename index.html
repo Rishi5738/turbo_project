@@ -3596,9 +3596,11 @@ function entryFieldsHtml(stage, machines, e){
   if(stage==='Machining'){
     const procTypes = companyScoped(DB.processTypes||[]);
     const opNos = [1,2,3,4,5,6];
+    const defaultMachine = e.machineId ? machines.find(m=>m.id===e.machineId) : machines[0];
+    const selectedOpNo = e.operationNo!=null ? Number(e.operationNo) : ((defaultMachine && defaultMachine.defaultOperationNo) || 1);
     return `
       <div class="col-3"><label class="form-label">MACHINE (CNC/VMC)</label><select class="form-select form-select-sm" id="ent_machine" onchange="const m=(DB.machines||[]).find(x=>x.id===this.value); if(m&&m.defaultOperationNo) document.getElementById('ent_opno').value=m.defaultOperationNo;">${machines.map(m=>`<option value="${m.id}" ${e.machineId===m.id?'selected':''}>${esc(m.name)}${m.defaultOperationNo?' (Op '+m.defaultOperationNo+')':''}</option>`).join('')}</select></div>
-      <div class="col-2"><label class="form-label">OPERATION NO.</label><select class="form-select form-select-sm" id="ent_opno">${opNos.map(n=>`<option value="${n}" ${Number(e.operationNo)===n?'selected':''}>${n===1?'1st':n===2?'2nd':n===3?'3rd':n+'th'} Operation</option>`).join('')}</select></div>
+      <div class="col-2"><label class="form-label">OPERATION NO.</label><select class="form-select form-select-sm" id="ent_opno">${opNos.map(n=>`<option value="${n}" ${selectedOpNo===n?'selected':''}>${n===1?'1st':n===2?'2nd':n===3?'3rd':n+'th'} Operation</option>`).join('')}</select></div>
       <div class="col-3"><label class="form-label">PROCESS TYPE</label><select class="form-select form-select-sm" id="ent_process">${procTypes.map(p=>`<option ${e.processType===p.name?'selected':''}>${esc(p.name)}</option>`).join('') || '<option value="">Add a process type first</option>'}</select></div>
       <div class="col-2"><label class="form-label">HOUR SLOT</label><input class="form-control form-control-sm" id="ent_hour" placeholder="08:00-09:00" value="${esc(v(e.hour,''))}"></div>
       <div class="col-2"><label class="form-label">QTY DONE (Pcs)</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="${v(e.qtyProduced,35)}"></div>

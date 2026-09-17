@@ -2802,10 +2802,14 @@ function renderInvoices(){
   `;
 }
 function newInvoiceForm(){
+  const c = currentCompany();
   const sos = companyScoped(DB.saleOrders);
+  const suggestedBillNo = `INV-${c.code}-${DB.counters.inv+1}`;
   return `
     <div class="row g-3">
       <div class="col-12"><label class="form-label">SALE ORDER</label><select class="form-select" id="invSO">${sos.map(s=>`<option value="${s.id}">${s.id} — ${esc(s.item)}</option>`).join('')}</select></div>
+      <div class="col-6"><label class="form-label">BILL NO. *</label><input class="form-control mono" id="invBillNo" value="${suggestedBillNo}" title="Editable bill/invoice number shown on the invoice and printouts"></div>
+      <div class="col-6"><label class="form-label">BILL DATE</label><input type="date" class="form-control" id="invDate" value="${todayISO()}"></div>
       <div class="col-4"><label class="form-label">QTY BILLED</label><input type="number" class="form-control" id="invQty" value="100"></div>
       <div class="col-4"><label class="form-label">RATE</label><input type="number" class="form-control" id="invRate" value="400"></div>
       <div class="col-4"><label class="form-label">GST %</label><input type="number" class="form-control" id="invGstPct" value="18"></div>
@@ -2816,6 +2820,9 @@ function submitNewInvoice(){
   const c = currentCompany();
   const soId = document.getElementById('invSO').value;
   const so = DB.saleOrders.find(s=>s.id===soId);
+  const billNo = document.getElementById('invBillNo').value.trim();
+  if(!billNo){ toast('Bill No. is required'); return; }
+  if(DB.invoices.some(i=>i.billNo===billNo)){ toast('Bill No. "'+billNo+'" is already in use'); return; }
   const qty = Number(document.getElementById('invQty').value)||0;
   const rate = Number(document.getElementById('invRate').value)||0;
   const gstPct = Number(document.getElementById('invGstPct').value)||18;
@@ -2823,11 +2830,25 @@ function submitNewInvoice(){
   const gst = Math.round(amount*gstPct/100);
   DB.counters.inv++;
   const id = `INV-${c.code}-${DB.counters.inv}`;
-  DB.invoices.push({ id, companyId:c.id, soId:so.id, customerId:so.customerId, date:todayISO(), item:so.item, qty, rate, amount, gst, total:amount+gst, status:'unpaid', paidAmount:0 });
+  DB.invoices.push({ id, billNo, companyId:c.id, soId:so.id, customerId:so.customerId, date:document.getElementById('invDate').value||todayISO(), item:so.item, qty, rate, amount, gst, total:amount+gst, status:'unpaid', paidAmount:0 });
   const cust = getCustomer(so.customerId);
   if(cust) cust.outstanding = (cust.outstanding||0) + amount + gst;
   saveDB(); closeModal(); STATE.view='invoices'; renderShell();
-  toast('Invoice '+id+' generated');
+  toast('Invoice '+billNo+' generated');
+}
+function editBillNoForm(invId){
+  const inv = DB.invoices.find(i=>i.id===invId);
+  return `<div class="row g-3"><input type="hidden" id="ebnInvId" value="${inv.id}"><div class="col-12"><label class="form-label">BILL NO. *</label><input class="form-control mono" id="ebnBillNo" value="${esc(inv.billNo||inv.id)}"></div></div>`;
+}
+function submitEditBillNo(){
+  const invId = document.getElementById('ebnInvId').value;
+  const inv = DB.invoices.find(i=>i.id===invId);
+  const billNo = document.getElementById('ebnBillNo').value.trim();
+  if(!billNo){ toast('Bill No. is required'); return; }
+  if(DB.invoices.some(i=>i.billNo===billNo && i.id!==invId)){ toast('Bill No. "'+billNo+'" is already in use'); return; }
+  inv.billNo = billNo;
+  saveDB(); closeModal(); renderShell();
+  toast('Bill No. updated to '+billNo);
 }
 function viewInvoicePrint(invId){
   const inv = DB.invoices.find(i=>i.id===invId);
@@ -2842,7 +2863,7 @@ function viewInvoicePrint(invId){
       </div>
       <hr>
       <div class="d-flex justify-content-between mb-2">
-        <div><b>Invoice No:</b> ${inv.id}<br><b>Date:</b> ${fmtDate(inv.date)}</div>
+        <div><b>Invoice No:</b> ${esc(inv.billNo||inv.id)}<br><b>Date:</b> ${fmtDate(inv.date)}</div>
         <div class="text-end"><b>Bill To:</b><br>${esc(cust.name)}<br>GSTIN: ${cust.gstin}</div>
       </div>
       <table class="pp-table mt-2"><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead>
@@ -3294,6 +3315,8 @@ document.addEventListener('click', function(ev){
   // Accounts: Invoices
   const btnNewInvoice = ev.target.closest('#btnNewInvoice');
   if(btnNewInvoice){ openModal('Generate Invoice', newInvoiceForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitInvoice">Generate</button>`); document.getElementById('submitInvoice').onclick = submitNewInvoice; return; }
+  const editBillNoBtn = ev.target.closest('[data-edit-billno]');
+  if(editBillNoBtn){ const invId=editBillNoBtn.dataset.editBillno; openModal('Edit Bill No.', editBillNoForm(invId), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitEditBillNoBtn">Save</button>`); document.getElementById('submitEditBillNoBtn').onclick = submitEditBillNo; return; }
   const viewInvBtn = ev.target.closest('[data-view-invoice]');
   if(viewInvBtn){ openModal('Invoice Preview', viewInvoicePrint(viewInvBtn.dataset.viewInvoice), `<button class="btn-soft" data-bs-dismiss="modal">Close</button><button class="btn btn-pp" onclick="window.print()"><i class="fa-solid fa-print me-1"></i>Print</button>`); return; }
 
@@ -3522,7 +3545,7 @@ function customerDetail(custId){
     <div class="card-pp">
       <h6><i class="fa-solid fa-file-invoice"></i> Invoices</h6>
       ${invs.length ? `<table class="pp-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Total</th><th>Paid</th><th>Status</th></tr></thead><tbody>
-        ${invs.map(i=>`<tr><td class="mono">${i.id}</td><td>${fmtDate(i.date)}</td><td class="mono">${inr(i.total)}</td><td class="mono">${inr(i.paidAmount)}</td>
+        ${invs.map(i=>`<tr><td class="mono">${esc(i.billNo||i.id)}</td><td>${fmtDate(i.date)}</td><td class="mono">${inr(i.total)}</td><td class="mono">${inr(i.paidAmount)}</td>
           <td><span class="badge-pp ${i.status==='paid'?'badge-green':i.status==='partial-paid'?'badge-amber':'badge-red'}">${i.status.replace('-',' ').toUpperCase()}</span></td></tr>`).join('')}
       </tbody></table>` : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No invoices yet</div>`}
     </div>
@@ -3654,7 +3677,7 @@ function soDetail(soId){
     <div class="card-pp">
       <h6><i class="fa-solid fa-file-invoice"></i> Invoices</h6>
       ${invs.length ? `<table class="pp-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Qty</th><th>Total</th><th>Status</th></tr></thead><tbody>
-        ${invs.map(i=>`<tr><td class="mono">${i.id}</td><td>${fmtDate(i.date)}</td><td class="mono">${i.qty}</td><td class="mono">${inr(i.total)}</td>
+        ${invs.map(i=>`<tr><td class="mono">${esc(i.billNo||i.id)}</td><td>${fmtDate(i.date)}</td><td class="mono">${i.qty}</td><td class="mono">${inr(i.total)}</td>
           <td><span class="badge-pp ${i.status==='paid'?'badge-green':i.status==='partial-paid'?'badge-amber':'badge-red'}">${i.status.replace('-',' ').toUpperCase()}</span></td></tr>`).join('')}
       </tbody></table>` : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No invoices generated for this order yet</div>`}
     </div>
@@ -4086,17 +4109,18 @@ function renderInvoices(){
     </div>
     <div class="card-pp">
       <table class="pp-table">
-        <thead><tr><th>Invoice No.</th><th>Customer</th><th>Item</th><th>Qty</th><th>Amount</th><th>GST</th><th>Total</th><th>Paid</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Bill No.</th><th>Customer</th><th>Item</th><th>Qty</th><th>Amount</th><th>GST</th><th>Total</th><th>Paid</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>${list.map(inv=>{
           const cust = getCustomer(inv.customerId);
           const statusBadge = {paid:'badge-green','partial-paid':'badge-amber',unpaid:'badge-red'}[inv.status]||'badge-stone';
           return `<tr>
-            <td class="mono">${inv.id}</td><td>${esc(cust?cust.name:'-')}</td><td>${esc(inv.item)}</td><td class="mono">${inv.qty}</td>
+            <td class="mono">${esc(inv.billNo||inv.id)}</td><td>${esc(cust?cust.name:'-')}</td><td>${esc(inv.item)}</td><td class="mono">${inv.qty}</td>
             <td class="mono">${inr(inv.amount)}</td><td class="mono">${inr(inv.gst)}</td><td class="mono" style="font-weight:700">${inr(inv.total)}</td>
             <td class="mono">${inr(inv.paidAmount)}</td>
             <td><span class="badge-pp ${statusBadge}">${inv.status.replace('-',' ').toUpperCase()}</span></td>
             <td>
               <span class="icon-btn" data-view-invoice="${inv.id}" title="View Invoice"><i class="fa-solid fa-eye"></i></span>
+              <span class="icon-btn" data-edit-billno="${inv.id}" title="Edit Bill No."><i class="fa-solid fa-pen"></i></span>
               <span class="icon-btn" data-download-invoice="${inv.id}" title="Download PDF"><i class="fa-solid fa-download"></i></span>
             </td>
           </tr>`;
@@ -4124,7 +4148,7 @@ function downloadInvoicePDF(invId){
   doc.setFontSize(14); doc.setFont(undefined,'bold');
   doc.text('TAX INVOICE', pageW-40, 50, {align:'right'});
   doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text('Invoice No: '+inv.id, pageW-40, 66, {align:'right'});
+  doc.text('Invoice No: '+(inv.billNo||inv.id), pageW-40, 66, {align:'right'});
   doc.text('Date: '+fmtDate(inv.date), pageW-40, 80, {align:'right'});
 
   doc.setDrawColor(230); doc.line(40,96,pageW-40,96);
@@ -4422,7 +4446,7 @@ function soDetail(soId){
     <div class="card-pp">
       <h6><i class="fa-solid fa-file-invoice"></i> Invoices</h6>
       ${invs.length ? `<table class="pp-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Qty</th><th>Total</th><th>Status</th></tr></thead><tbody>
-        ${invs.map(i=>`<tr><td class="mono">${i.id}</td><td>${fmtDate(i.date)}</td><td class="mono">${i.qty}</td><td class="mono">${inr(i.total)}</td>
+        ${invs.map(i=>`<tr><td class="mono">${esc(i.billNo||i.id)}</td><td>${fmtDate(i.date)}</td><td class="mono">${i.qty}</td><td class="mono">${inr(i.total)}</td>
           <td><span class="badge-pp ${i.status==='paid'?'badge-green':i.status==='partial-paid'?'badge-amber':'badge-red'}">${i.status.replace('-',' ').toUpperCase()}</span></td></tr>`).join('')}
       </tbody></table>` : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No invoices generated for this order yet</div>`}
     </div>
@@ -4577,7 +4601,7 @@ function downloadInvoicePDF(invId){
   doc.setFontSize(14); doc.setFont(undefined,'bold');
   doc.text('TAX INVOICE', pageW-40, 50, {align:'right'});
   doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text('Invoice No: '+inv.id, pageW-40, 66, {align:'right'});
+  doc.text('Invoice No: '+(inv.billNo||inv.id), pageW-40, 66, {align:'right'});
   doc.text('Date: '+fmtDate(inv.date), pageW-40, 80, {align:'right'});
 
   doc.setDrawColor(230); doc.line(40,96,pageW-40,96);
@@ -4622,7 +4646,7 @@ function downloadInvoicePDF(invId){
   doc.text('This is a system generated invoice from Turbo Group ERP.', 40, y);
 
   const blob = doc.output('blob');
-  downloadBlob(inv.id+'.pdf', blob);
+  downloadBlob((inv.billNo||inv.id)+'.pdf', blob);
   toast('Invoice '+inv.id+' downloaded');
 }
 
@@ -4892,7 +4916,7 @@ function downloadInvoicePDF(invId){
   doc.setFontSize(14); doc.setFont(undefined,'bold');
   doc.text('TAX INVOICE', pageW-40, 50, {align:'right'});
   doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text('Invoice No: '+inv.id, pageW-40, 66, {align:'right'});
+  doc.text('Invoice No: '+(inv.billNo||inv.id), pageW-40, 66, {align:'right'});
   doc.text('Date: '+fmtDate(inv.date), pageW-40, 80, {align:'right'});
 
   doc.setDrawColor(230); doc.line(40,96,pageW-40,96);
@@ -4937,7 +4961,7 @@ function downloadInvoicePDF(invId){
   doc.text('This is a system generated invoice from Turbo Group ERP.', 40, y);
 
   const blob = doc.output('blob');
-  downloadBlob(inv.id+'.pdf', blob);
+  downloadBlob((inv.billNo||inv.id)+'.pdf', blob);
   toast('Invoice '+inv.id+' downloaded');
 }
 
@@ -6104,6 +6128,9 @@ function migrateDB(db){
 
   db.saleOrders = db.saleOrders || [];
   db.saleOrders.forEach(s=>{ if(s.reminderDate===undefined) s.reminderDate=''; });
+
+  db.invoices = db.invoices || [];
+  db.invoices.forEach(i=>{ if(!i.billNo) i.billNo = i.id; });
 
   db.rawMaterials = db.rawMaterials || [];
   db.rawMaterials.forEach(r=>{ if(!r.highStockLevel) r.highStockLevel = Math.max(r.currentStock||0, (r.reorderLevel||0)*4, 1); });

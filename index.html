@@ -1298,7 +1298,7 @@ function renderJobCards(){
   const list = companyScoped(DB.jobCards||[]);
   return `
     <div class="page-head">
-      <div><h3>Job Cards</h3><div class="desc">${esc(currentCompany().name)} &middot; Cutting → Forging → Machining → Final Inspection → Dispatch</div></div>
+      <div><h3>Job Cards</h3><div class="desc">${esc(currentCompany().name)} &middot; Allocation → Cutting → Forging → Machining → Final Inspection → Dispatch</div></div>
       <div class="page-head-right"><button class="btn btn-pp" id="btnNewJC"><i class="fa-solid fa-plus me-1"></i>New Job Card</button></div>
     </div>
     ${list.map(j=>renderJobCardCard(j)).join('') || `<div class="card-pp"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No job cards yet</div></div>`}
@@ -1314,7 +1314,6 @@ function renderJobCardCard(j){
       <div class="d-flex justify-content-between flex-wrap mb-2">
         <div>
           <b style="font-size:14.5px">${j.id}</b>
-          <span class="badge-pp ${j.priority==='high'?'badge-red':'badge-stone'} ms-2">${j.priority.toUpperCase()} PRIORITY</span>
           <div style="font-size:12.5px;color:var(--pp-stone-500);margin-top:2px">${esc(j.item)} &middot; Qty: ${j.qty} pcs &middot; SO: ${j.soId} &middot; Customer: ${esc(cust?cust.name:'-')} &middot; Created: ${fmtDate(j.createdDate)}</div>
         </div>
         <div><button class="btn-soft" data-jc-detail="${j.id}"><i class="fa-solid fa-list-check me-1"></i>Open Job Card</button></div>
@@ -1463,16 +1462,19 @@ function jcAddEntry(jcId, stage){
   const st = j.stages[stage];
   const g = id=>document.getElementById(id);
   let entry = { id:uid('E'), date:(g('ent_date')?g('ent_date').value:todayISO()) };
-  if(stage==='Cutting'){
+  if(stage==='Allocation'){
+    entry = {...entry, qtyProduced:Number(g('ent_qty').value)||0, allocatedTo:g('ent_allocatedto').value, remarks:g('ent_remarks').value};
+  } else if(stage==='Cutting'){
     entry = {...entry, machineId:g('ent_machine').value, hour:g('ent_hour').value, qtyProduced:Number(g('ent_qty').value)||0, outerDia:Number(g('ent_dia').value)||0, totalLength:Number(g('ent_len').value)||0, weight:Number(g('ent_weight').value)||0, operator:g('ent_operator').value};
   } else if(stage==='Forging'){
-    entry = {...entry, machineId:g('ent_machine').value, hour:g('ent_hour').value, qtyProduced:Number(g('ent_qty').value)||0, outerDia1:Number(g('ent_dia1').value)||0, outerDia2:Number(g('ent_dia2').value)||0, totalLength:Number(g('ent_len').value)||0, stepLength:Number(g('ent_steplen').value)||0, boreDia:Number(g('ent_boredia').value)||0, weight:Number(g('ent_weight').value)||0, operator:g('ent_operator').value};
+    const operators = g('ent_operators') ? Array.from(g('ent_operators').selectedOptions).map(o=>o.value).filter(Boolean) : [];
+    entry = {...entry, machineId:g('ent_machine').value, hour:g('ent_hour').value, qtyProduced:Number(g('ent_qty').value)||0, outerDia1:Number(g('ent_dia1').value)||0, outerDia2:Number(g('ent_dia2').value)||0, totalLength:Number(g('ent_len').value)||0, stepLength:Number(g('ent_steplen').value)||0, boreDia:Number(g('ent_boredia').value)||0, weight:Number(g('ent_weight').value)||0, operators};
   } else if(stage==='Machining'){
-    entry = {...entry, machineId:g('ent_machine').value, hour:g('ent_hour').value, processType:g('ent_process').value, qtyProduced:Number(g('ent_qty').value)||0, operator:g('ent_operator').value};
+    entry = {...entry, machineId:g('ent_machine').value, operationNo:Number(g('ent_opno').value)||null, hour:g('ent_hour').value, processType:g('ent_process').value, qtyProduced:Number(g('ent_qty').value)||0, operator:g('ent_operator').value};
   } else if(stage==='Final Inspection'){
-    entry = {...entry, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
+    entry = {...entry, machineSelect:g('ent_machinesel').value, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
   } else if(stage==='Dispatch'){
-    entry = {...entry, qtyProduced:Number(g('ent_qty').value)||0, vehicleNo:g('ent_vehicle').value, driverName:g('ent_driver').value};
+    entry = {...entry, machineSelect:g('ent_machinesel').value, qtyProduced:Number(g('ent_qty').value)||0, vehicleNo:g('ent_vehicle').value, driverName:g('ent_driver').value};
   }
   st.entries.push(entry);
   if(st.status==='pending') st.status='in-progress';
@@ -1501,12 +1503,10 @@ function newJobCardForm(){
   const sos = companyScoped(DB.saleOrders);
   return `
     <div class="row g-3">
-      <div class="col-12"><label class="form-label">SALE ORDER</label>
-        <select class="form-select" id="jcSO">${sos.map(s=>`<option value="${s.id}">${s.id} — ${esc(s.item)} (${s.qty} pcs)</option>`).join('')}</select>
+      <div class="col-12"><label class="form-label">SALE ORDER *</label>
+        <select class="form-select" id="jcSO" onchange="const so=DB.saleOrders.find(s=>s.id===this.value); document.getElementById('jcCustomerPreview').textContent = so ? (getCustomer(so.customerId)||{}).name||'-' : '-';">${sos.map(s=>`<option value="${s.id}">${s.id} — ${esc(s.item)} (${s.qty} pcs)</option>`).join('') || '<option value="">Create a sale order first</option>'}</select>
       </div>
-      <div class="col-6"><label class="form-label">PRIORITY</label>
-        <select class="form-select" id="jcPriority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select>
-      </div>
+      <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)">Customer: <b id="jcCustomerPreview" style="color:var(--pp-stone-800)">${sos.length ? esc((getCustomer(sos[0].customerId)||{}).name||'-') : '-'}</b></div>
     </div>
   `;
 }
@@ -1514,11 +1514,12 @@ function submitNewJC(){
   const c = currentCompany();
   const soId = document.getElementById('jcSO').value;
   const so = DB.saleOrders.find(s=>s.id===soId);
+  if(!so){ toast('Please create a sale order first'); return; }
   DB.counters.jc++;
   const id = `JC-${c.code}-${DB.counters.jc}`;
   const stages = {};
   DB.STAGES.forEach((s,i)=> stages[s] = { status: i===0?'in-progress':'pending', entries:[] });
-  DB.jobCards.push({ id, companyId:c.id, soId:so.id, item:so.item, qty:so.qty, currentStage:0, stageStatus:'in-progress', createdDate:todayISO(), priority:document.getElementById('jcPriority').value, stages });
+  DB.jobCards.push({ id, companyId:c.id, soId:so.id, item:so.item, qty:so.qty, currentStage:0, stageStatus:'in-progress', createdDate:todayISO(), stages });
   saveDB(); closeModal(); STATE.view='jobcards'; STATE.jcActiveTab=null; renderShell();
   toast('Job Card '+id+' created');
 }
@@ -1821,37 +1822,187 @@ function opoReceive(opoId){
 function renderInventory(){
   const raw = companyScoped(DB.rawMaterials);
   const fin = companyScoped(DB.finishedInventory);
+  const tools = companyScoped(DB.tools||[]);
   STATE.invTab = STATE.invTab || 'raw';
+  const addBtn = { raw:{label:'Add Raw Material', id:'btnNewRawMaterial'}, finished:{label:'Add Finished Product', id:'btnNewFinishedItem'}, tools:{label:'Add Tool', id:'btnNewTool'} }[STATE.invTab];
   return `
-    <div class="page-head"><div><h3>Inventory / Stock</h3><div class="desc">${esc(currentCompany().name)} &middot; raw material &amp; finished goods stock</div></div></div>
+    <div class="page-head">
+      <div><h3>Inventory / Stock</h3><div class="desc">${esc(currentCompany().name)} &middot; raw material, finished goods &amp; tool stock</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="${addBtn.id}"><i class="fa-solid fa-plus me-1"></i>${addBtn.label}</button></div>
+    </div>
     <div class="tab-pp">
       <div class="t ${STATE.invTab==='raw'?'active':''}" data-inv-tab="raw">Raw Material</div>
       <div class="t ${STATE.invTab==='finished'?'active':''}" data-inv-tab="finished">Finished Goods</div>
+      <div class="t ${STATE.invTab==='tools'?'active':''}" data-inv-tab="tools">Tools</div>
     </div>
-    <div id="invTabContent">${STATE.invTab==='raw' ? renderRawStockTable(raw) : renderFinishedStockTable(fin)}</div>
+    <div id="invTabContent">${STATE.invTab==='raw' ? renderRawStockTable(raw) : STATE.invTab==='finished' ? renderFinishedStockTable(fin) : renderToolsStockTable(tools)}</div>
   `;
 }
 function renderRawStockTable(raw){
   return `<div class="card-pp"><table class="pp-table">
-    <thead><tr><th>Material</th><th>Current Stock</th><th>Reorder Level</th><th>Daily Avg Consumption</th><th>Days Remaining</th><th>Status</th></tr></thead>
+    <thead><tr><th>Material</th><th>Current Stock</th><th>Low Stock Level</th><th>High Stock Level</th><th>Daily Avg Consumption</th><th>Days Remaining</th><th>Status</th><th></th></tr></thead>
     <tbody>${raw.map(r=>{
       const low = r.currentStock<=r.reorderLevel;
+      const high = r.highStockLevel && r.currentStock>=r.highStockLevel;
       const daysLeft = r.dailyAvg? Math.round(r.currentStock/r.dailyAvg) : '-';
       return `<tr class="${low?'low-stock-row':''}">
         <td>${esc(r.name)}</td><td class="mono">${r.currentStock.toLocaleString('en-IN')} ${r.unit}</td>
-        <td class="mono">${r.reorderLevel.toLocaleString('en-IN')} ${r.unit}</td><td class="mono">${r.dailyAvg} ${r.unit}/day</td>
+        <td class="mono">${r.reorderLevel.toLocaleString('en-IN')} ${r.unit}</td>
+        <td class="mono">${r.highStockLevel?r.highStockLevel.toLocaleString('en-IN'):'-'} ${r.unit}</td>
+        <td class="mono">${r.dailyAvg} ${r.unit}/day</td>
         <td class="mono">${daysLeft} days</td>
-        <td><span class="badge-pp ${low?'badge-red':'badge-green'}">${low?'LOW STOCK':'OK'}</span></td>
+        <td>${low?'<span class="badge-pp badge-red">LOW STOCK</span>':high?'<span class="badge-pp badge-amber">HIGH STOCK</span>':'<span class="badge-pp badge-green">OK</span>'}</td>
+        <td><span class="icon-btn" data-edit-rawmaterial="${r.id}" title="Edit"><i class="fa-solid fa-pen"></i></span></td>
       </tr>`;
-    }).join('') || `<tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No raw materials tracked</div></td></tr>`}</tbody>
+    }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No raw materials tracked</div></td></tr>`}</tbody>
   </table></div>`;
+}
+function rawMaterialForm(rmId){
+  const r = rmId ? DB.rawMaterials.find(x=>x.id===rmId) : null;
+  return `
+    <input type="hidden" id="rmId" value="${r?r.id:''}">
+    <div class="row g-3">
+      <div class="col-8"><label class="form-label">MATERIAL NAME *</label><input class="form-control" id="rmName" value="${esc(r?r.name:'')}" placeholder="e.g. Steel Round Bar 40mm"></div>
+      <div class="col-4"><label class="form-label">UNIT *</label><input class="form-control" id="rmUnit" value="${esc(r?r.unit:'Kg')}"></div>
+      <div class="col-3"><label class="form-label">CURRENT STOCK *</label><input type="number" class="form-control" id="rmCurrentStock" value="${r?r.currentStock:0}"></div>
+      <div class="col-3"><label class="form-label">LOW STOCK LEVEL *</label><input type="number" class="form-control" id="rmLowStock" value="${r?r.reorderLevel:0}" title="Alert when stock falls at/below this level"></div>
+      <div class="col-3"><label class="form-label">HIGH STOCK LEVEL</label><input type="number" class="form-control" id="rmHighStock" value="${r&&r.highStockLevel?r.highStockLevel:''}" title="Alert when stock reaches/exceeds this level"></div>
+      <div class="col-3"><label class="form-label">DAILY AVG CONSUMPTION</label><input type="number" class="form-control" id="rmDailyAvg" value="${r?r.dailyAvg||0:0}"></div>
+    </div>
+  `;
+}
+function submitRawMaterial(){
+  const c = currentCompany();
+  const id = document.getElementById('rmId').value;
+  const name = document.getElementById('rmName').value.trim();
+  if(!name){ toast('Material name is required'); return; }
+  const data = {
+    name, unit: document.getElementById('rmUnit').value || 'Kg',
+    currentStock: Number(document.getElementById('rmCurrentStock').value)||0,
+    reorderLevel: Number(document.getElementById('rmLowStock').value)||0,
+    highStockLevel: Number(document.getElementById('rmHighStock').value)||0,
+    dailyAvg: Number(document.getElementById('rmDailyAvg').value)||0
+  };
+  if(id){ Object.assign(DB.rawMaterials.find(x=>x.id===id), data); toast('Raw material updated'); }
+  else { DB.rawMaterials.push({ id:uid('RM'), companyId:c.id, ...data }); toast('Raw material added'); }
+  saveDB(); closeModal(); STATE.view='inventory'; renderShell();
 }
 function renderFinishedStockTable(fin){
   return `<div class="card-pp"><table class="pp-table">
-    <thead><tr><th>Product</th><th>Current Stock</th><th>Unit</th></tr></thead>
-    <tbody>${fin.map(f=>`<tr><td>${esc(f.name)}</td><td class="mono">${f.currentStock.toLocaleString('en-IN')}</td><td>${f.unit}</td></tr>`).join('') || `<tr><td colspan="3"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No finished goods tracked</div></td></tr>`}</tbody>
+    <thead><tr><th>Product</th><th>Current Stock</th><th>Unit</th><th>Low Stock Level</th><th>High Stock Level</th><th>Status</th><th></th></tr></thead>
+    <tbody>${fin.map(f=>{
+      const low = f.lowStockLevel!=null && f.currentStock<=f.lowStockLevel;
+      const high = f.highStockLevel && f.currentStock>=f.highStockLevel;
+      return `<tr class="${low?'low-stock-row':''}">
+        <td>${esc(f.name)}</td><td class="mono">${f.currentStock.toLocaleString('en-IN')}</td><td>${f.unit}</td>
+        <td class="mono">${f.lowStockLevel!=null?f.lowStockLevel:'-'}</td>
+        <td class="mono">${f.highStockLevel!=null?f.highStockLevel:'-'}</td>
+        <td>${low?'<span class="badge-pp badge-red">LOW STOCK</span>':high?'<span class="badge-pp badge-amber">HIGH STOCK</span>':'<span class="badge-pp badge-green">OK</span>'}</td>
+        <td><span class="icon-btn" data-edit-finished="${f.id}" title="Edit"><i class="fa-solid fa-pen"></i></span></td>
+      </tr>`;
+    }).join('') || `<tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No finished goods tracked</div></td></tr>`}</tbody>
   </table></div>`;
 }
+function finishedItemForm(fiId){
+  const f = fiId ? DB.finishedInventory.find(x=>x.id===fiId) : null;
+  return `
+    <input type="hidden" id="fiId" value="${f?f.id:''}">
+    <div class="row g-3">
+      <div class="col-8"><label class="form-label">PRODUCT NAME *</label><input class="form-control" id="fiName" value="${esc(f?f.name:'')}"></div>
+      <div class="col-4"><label class="form-label">UNIT *</label><input class="form-control" id="fiUnit" value="${esc(f?f.unit:'Pcs')}"></div>
+      <div class="col-4"><label class="form-label">CURRENT STOCK *</label><input type="number" class="form-control" id="fiCurrentStock" value="${f?f.currentStock:0}"></div>
+      <div class="col-4"><label class="form-label">LOW STOCK LEVEL</label><input type="number" class="form-control" id="fiLowStock" value="${f&&f.lowStockLevel!=null?f.lowStockLevel:''}"></div>
+      <div class="col-4"><label class="form-label">HIGH STOCK LEVEL</label><input type="number" class="form-control" id="fiHighStock" value="${f&&f.highStockLevel!=null?f.highStockLevel:''}"></div>
+    </div>
+  `;
+}
+function submitFinishedItem(){
+  const c = currentCompany();
+  const id = document.getElementById('fiId').value;
+  const name = document.getElementById('fiName').value.trim();
+  if(!name){ toast('Product name is required'); return; }
+  const data = {
+    name, unit: document.getElementById('fiUnit').value || 'Pcs',
+    currentStock: Number(document.getElementById('fiCurrentStock').value)||0,
+    lowStockLevel: document.getElementById('fiLowStock').value===''?null:Number(document.getElementById('fiLowStock').value),
+    highStockLevel: document.getElementById('fiHighStock').value===''?null:Number(document.getElementById('fiHighStock').value)
+  };
+  if(id){ Object.assign(DB.finishedInventory.find(x=>x.id===id), data); toast('Finished product updated'); }
+  else { DB.finishedInventory.push({ id:uid('FI'), companyId:c.id, ...data }); toast('Finished product added'); }
+  saveDB(); closeModal(); STATE.view='inventory'; renderShell();
+}
+
+/* ---- Tools (Tool Management) ---- */
+const TOOL_CATEGORIES = ['Insert','Drill','Endmill','Tap','Reamer','Boring Bar','Other'];
+function renderToolsStockTable(tools){
+  return `<div class="card-pp"><table class="pp-table">
+    <thead><tr><th>Tool</th><th>Category</th><th>Machine Type</th><th>Current Stock</th><th>Low Stock</th><th>High Stock</th><th>Life Used</th><th>Status</th><th></th></tr></thead>
+    <tbody>${tools.map(t=>{
+      const low = t.currentStock<=t.lowStockLevel;
+      const high = t.highStockLevel && t.currentStock>=t.highStockLevel;
+      const lifePct = t.ratedLifeHours? Math.min(100, Math.round((t.usedLifeHours||0)/t.ratedLifeHours*100)) : null;
+      return `<tr class="${low?'low-stock-row':''}">
+        <td>${esc(t.name)}</td><td>${esc(t.category||'-')}</td><td>${esc(t.machineType||'-')}</td>
+        <td class="mono">${t.currentStock} ${esc(t.unit||'Pcs')}</td>
+        <td class="mono">${t.lowStockLevel}</td><td class="mono">${t.highStockLevel||'-'}</td>
+        <td class="mono">${lifePct!=null? lifePct+'%' : '-'}</td>
+        <td>${low?'<span class="badge-pp badge-red">LOW STOCK</span>':high?'<span class="badge-pp badge-amber">HIGH STOCK</span>':(lifePct!=null&&lifePct>=90)?'<span class="badge-pp badge-red">LIFE END</span>':'<span class="badge-pp badge-green">OK</span>'}</td>
+        <td><span class="icon-btn" data-edit-tool="${t.id}" title="Edit"><i class="fa-solid fa-pen"></i></span></td>
+      </tr>`;
+    }).join('') || `<tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-screwdriver-wrench"></i>No tools tracked yet</div></td></tr>`}</tbody>
+  </table></div>`;
+}
+function toolForm(toolId){
+  const t = toolId ? (DB.tools||[]).find(x=>x.id===toolId) : null;
+  return `
+    <input type="hidden" id="toolId" value="${t?t.id:''}">
+    <div class="row g-3">
+      <div class="col-6"><label class="form-label">TOOL NAME *</label><input class="form-control" id="toolName" value="${esc(t?t.name:'')}" placeholder="e.g. Carbide Insert CNMG120408"></div>
+      <div class="col-3"><label class="form-label">CATEGORY</label><select class="form-select" id="toolCategory">${TOOL_CATEGORIES.map(cat=>`<option ${t&&t.category===cat?'selected':''}>${cat}</option>`).join('')}</select></div>
+      <div class="col-3"><label class="form-label">MACHINE TYPE</label><select class="form-select" id="toolMachineType"><option value="CNC" ${t&&t.machineType==='CNC'?'selected':''}>CNC</option><option value="VMC" ${t&&t.machineType==='VMC'?'selected':''}>VMC</option><option value="General" ${!t||t.machineType==='General'?'selected':''}>General</option></select></div>
+      <div class="col-3"><label class="form-label">UNIT</label><input class="form-control" id="toolUnit" value="${esc(t?t.unit:'Pcs')}"></div>
+      <div class="col-3"><label class="form-label">CURRENT STOCK *</label><input type="number" class="form-control" id="toolCurrentStock" value="${t?t.currentStock:0}"></div>
+      <div class="col-3"><label class="form-label">LOW STOCK LEVEL *</label><input type="number" class="form-control" id="toolLowStock" value="${t?t.lowStockLevel:0}"></div>
+      <div class="col-3"><label class="form-label">HIGH STOCK LEVEL</label><input type="number" class="form-control" id="toolHighStock" value="${t&&t.highStockLevel!=null?t.highStockLevel:''}"></div>
+      <div class="col-6"><label class="form-label">RATED LIFE (Hours)</label><input type="number" class="form-control" id="toolRatedLife" value="${t&&t.ratedLifeHours!=null?t.ratedLifeHours:''}" title="Expected tool life before replacement, in hours"></div>
+      <div class="col-6"><label class="form-label">USED LIFE (Hours)</label><input type="number" class="form-control" id="toolUsedLife" value="${t&&t.usedLifeHours!=null?t.usedLifeHours:0}"></div>
+    </div>
+  `;
+}
+function submitTool(){
+  const c = currentCompany();
+  DB.tools = DB.tools||[];
+  const id = document.getElementById('toolId').value;
+  const name = document.getElementById('toolName').value.trim();
+  if(!name){ toast('Tool name is required'); return; }
+  const data = {
+    name, category: document.getElementById('toolCategory').value,
+    machineType: document.getElementById('toolMachineType').value,
+    unit: document.getElementById('toolUnit').value || 'Pcs',
+    currentStock: Number(document.getElementById('toolCurrentStock').value)||0,
+    lowStockLevel: Number(document.getElementById('toolLowStock').value)||0,
+    highStockLevel: document.getElementById('toolHighStock').value===''?null:Number(document.getElementById('toolHighStock').value),
+    ratedLifeHours: document.getElementById('toolRatedLife').value===''?null:Number(document.getElementById('toolRatedLife').value),
+    usedLifeHours: Number(document.getElementById('toolUsedLife').value)||0
+  };
+  if(id){ Object.assign(DB.tools.find(x=>x.id===id), data); toast('Tool updated'); }
+  else { DB.tools.push({ id:uid('TL'), companyId:c.id, status:'active', ...data }); toast('Tool added'); }
+  saveDB(); closeModal(); STATE.view='inventory'; renderShell();
+}
+document.addEventListener('click', function(ev){
+  const btnNewRM = ev.target.closest('#btnNewRawMaterial');
+  if(btnNewRM){ openModal('Add Raw Material', rawMaterialForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitRM">Save Material</button>`); document.getElementById('submitRM').onclick = submitRawMaterial; return; }
+  const editRM = ev.target.closest('[data-edit-rawmaterial]');
+  if(editRM){ openModal('Edit Raw Material', rawMaterialForm(editRM.dataset.editRawmaterial), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitRM">Save Material</button>`); document.getElementById('submitRM').onclick = submitRawMaterial; return; }
+  const btnNewFI = ev.target.closest('#btnNewFinishedItem');
+  if(btnNewFI){ openModal('Add Finished Product', finishedItemForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitFI">Save Product</button>`); document.getElementById('submitFI').onclick = submitFinishedItem; return; }
+  const editFI = ev.target.closest('[data-edit-finished]');
+  if(editFI){ openModal('Edit Finished Product', finishedItemForm(editFI.dataset.editFinished), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitFI">Save Product</button>`); document.getElementById('submitFI').onclick = submitFinishedItem; return; }
+  const btnNewTool = ev.target.closest('#btnNewTool');
+  if(btnNewTool){ openModal('Add Tool', toolForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitToolBtn">Save Tool</button>`); document.getElementById('submitToolBtn').onclick = submitTool; return; }
+  const editTool = ev.target.closest('[data-edit-tool]');
+  if(editTool){ openModal('Edit Tool', toolForm(editTool.dataset.editTool), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitToolBtn">Save Tool</button>`); document.getElementById('submitToolBtn').onclick = submitTool; return; }
+});
 
 /* ==========================================================================
    RETURNS / DEBIT NOTE
@@ -3047,30 +3198,45 @@ function downloadStageReport(jcId, stage){
   const j = DB.jobCards.find(x=>x.id===jcId);
   const st = j.stages[stage];
   let rows = [];
-  if(stage==='Cutting'){
-    rows.push(['Date','Hour','Machine','Qty Produced','Outer Dia (mm)','Total Length (mm)','Weight (Kg)','Operator']);
+  if(stage==='Allocation'){
+    rows.push(['Date','Qty Allocated','Allocated To','Remarks']);
+    st.entries.forEach(e=>rows.push([e.date, e.qtyProduced, e.allocatedTo, e.remarks]));
+  } else if(stage==='Cutting'){
+    rows.push(['Date','Hour','Machine','Qty Produced','Outer Dia (mm)','Total Length (mm)','Product Weight (Kg)','Operator']);
     st.entries.forEach(e=>rows.push([e.date, e.hour, getMachine(e.machineId)?.name||'', e.qtyProduced, e.outerDia, e.totalLength, e.weight, e.operator]));
   } else if(stage==='Forging'){
-    rows.push(['Date','Hour','Machine','Qty Produced','Outer Dia 1 (mm)','Outer Dia 2 (mm)','Total Length (mm)','Step Length (mm)','Bore Dia (mm)','Weight (Kg)','Operator']);
-    st.entries.forEach(e=>rows.push([e.date, e.hour, getMachine(e.machineId)?.name||'', e.qtyProduced, e.outerDia1, e.outerDia2, e.totalLength, e.stepLength, e.boreDia, e.weight, e.operator]));
+    rows.push(['Date','Hour','Machine','Qty Produced','Outer Dia 1 (mm)','Outer Dia 2 (mm)','Total Length (mm)','Step Length (mm)','Bore Dia (mm)','Product Weight (Kg)','Operator(s)']);
+    st.entries.forEach(e=>rows.push([e.date, e.hour, getMachine(e.machineId)?.name||'', e.qtyProduced, e.outerDia1, e.outerDia2, e.totalLength, e.stepLength, e.boreDia, e.weight, Array.isArray(e.operators)?e.operators.join('; '):e.operator]));
   } else if(stage==='Machining'){
-    rows.push(['Date','Hour','Machine','Process Type','Qty Produced','Operator']);
-    st.entries.forEach(e=>rows.push([e.date, e.hour, getMachine(e.machineId)?.name||'', e.processType, e.qtyProduced, e.operator]));
+    rows.push(['Date','Hour','Machine','Operation No','Process Type','Qty Produced','Operator']);
+    st.entries.forEach(e=>rows.push([e.date, e.hour, getMachine(e.machineId)?.name||'', e.operationNo, e.processType, e.qtyProduced, e.operator]));
   } else if(stage==='Final Inspection'){
-    rows.push(['Date','Qty Checked','Qty Passed','Qty Rejected','Inspector','Remarks']);
-    st.entries.forEach(e=>rows.push([e.date, e.qtyChecked, e.qtyPassed, e.qtyRejected, e.inspector, e.remarks]));
+    rows.push(['Date','Machine','Qty Checked','Qty Passed','Qty Rejected','Inspector','Remarks']);
+    st.entries.forEach(e=>rows.push([e.date, e.machineSelect, e.qtyChecked, e.qtyPassed, e.qtyRejected, e.inspector, e.remarks]));
   } else if(stage==='Dispatch'){
-    rows.push(['Date','Qty Dispatched','Vehicle No','Driver']);
-    st.entries.forEach(e=>rows.push([e.date, e.qtyProduced, e.vehicleNo, e.driverName]));
+    rows.push(['Date','Machine','Qty Dispatched','Vehicle No','Driver']);
+    st.entries.forEach(e=>rows.push([e.date, e.machineSelect, e.qtyProduced, e.vehicleNo, e.driverName]));
   }
   if(rows.length<=1){ toast('No entries to export for '+stage); return; }
   downloadCSV(j.id+'_'+stage.replace(/ /g,'_')+'_Report.csv', rows);
   toast(stage+' report downloaded');
 }
 
+const LOGGED_MACHINE_OPTIONS = ['Machine 1','Machine 2','Machine 1 & Machine 2'];
+function loggedMachineSelectHtml(id, selected){
+  return `<select class="form-select form-select-sm" id="${id}"><option value="">-</option>${LOGGED_MACHINE_OPTIONS.map(m=>`<option ${selected===m?'selected':''}>${m}</option>`).join('')}</select>`;
+}
 function entryFieldsHtml(stage, machines, e){
   e = e || {};
   const v = (val, def)=> (val!==undefined && val!==null) ? val : def;
+  if(stage==='Allocation'){
+    return `
+      <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" id="ent_date" value="${v(e.date,todayISO())}"></div>
+      <div class="col-3"><label class="form-label">QTY ALLOCATED (Pcs)</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="${v(e.qtyProduced,e.qty||0)}"></div>
+      <div class="col-3"><label class="form-label">ALLOCATED TO</label><input class="form-control form-control-sm" id="ent_allocatedto" placeholder="Team / operator / line" value="${esc(v(e.allocatedTo,''))}"></div>
+      <div class="col-3"><label class="form-label">REMARKS</label><input class="form-control form-control-sm" id="ent_remarks" placeholder="Notes before cutting starts" value="${esc(v(e.remarks,''))}"></div>
+    `;
+  }
   if(stage==='Cutting'){
     return `
       <div class="col-3"><label class="form-label">MACHINE</label><select class="form-select form-select-sm" id="ent_machine">${machines.map(m=>`<option value="${m.id}" ${e.machineId===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div>
@@ -3078,11 +3244,13 @@ function entryFieldsHtml(stage, machines, e){
       <div class="col-2"><label class="form-label">QTY CUT (Pcs)</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="${v(e.qtyProduced,40)}"></div>
       <div class="col-2"><label class="form-label">OUTER DIA (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_dia" value="${v(e.outerDia,40.0)}"></div>
       <div class="col-2"><label class="form-label">TOTAL LENGTH (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_len" value="${v(e.totalLength,120.0)}"></div>
-      <div class="col-3"><label class="form-label">WEIGHT (Kg)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_weight" value="${v(e.weight,3.1)}"></div>
+      <div class="col-3"><label class="form-label">PRODUCT WEIGHT (Kg)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_weight" value="${v(e.weight,3.1)}"></div>
       <div class="col-3"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" id="ent_operator" placeholder="Operator name" value="${esc(v(e.operator,''))}"></div>
     `;
   }
   if(stage==='Forging'){
+    const emps = companyScoped(DB.employees||[]).filter(emp=>emp.status==='active');
+    const selectedOps = Array.isArray(e.operators) ? e.operators : (e.operator ? [e.operator] : []);
     return `
       <div class="col-3"><label class="form-label">MACHINE (FURNACE)</label><select class="form-select form-select-sm" id="ent_machine">${machines.map(m=>`<option value="${m.id}" ${e.machineId===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div>
       <div class="col-3"><label class="form-label">HOUR SLOT</label><input class="form-control form-control-sm" id="ent_hour" placeholder="08:00-09:00" value="${esc(v(e.hour,''))}"></div>
@@ -3092,16 +3260,18 @@ function entryFieldsHtml(stage, machines, e){
       <div class="col-2"><label class="form-label">TOTAL LENGTH (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_len" value="${v(e.totalLength,118.0)}"></div>
       <div class="col-2"><label class="form-label">STEP LENGTH (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_steplen" value="${v(e.stepLength,22.0)}"></div>
       <div class="col-2"><label class="form-label">BORE DIA (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_boredia" value="${v(e.boreDia,18.0)}"></div>
-      <div class="col-2"><label class="form-label">WEIGHT (Kg)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_weight" value="${v(e.weight,3.4)}"></div>
-      <div class="col-3"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" id="ent_operator" placeholder="Operator name" value="${esc(v(e.operator,''))}"></div>
+      <div class="col-2"><label class="form-label">PRODUCT WEIGHT (Kg)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_weight" value="${v(e.weight,3.4)}"></div>
+      <div class="col-4"><label class="form-label">OPERATOR(S)</label><select class="form-select form-select-sm" id="ent_operators" multiple size="3">${emps.map(emp=>`<option value="${esc(emp.name)}" ${selectedOps.includes(emp.name)?'selected':''}>${esc(emp.name)}</option>`).join('') || `<option value="${esc(selectedOps[0]||'')}" selected>${esc(selectedOps[0]||'No employees added')}</option>`}</select><div style="font-size:10.5px;color:var(--pp-stone-500);margin-top:2px">Ctrl/Cmd+click to select multiple operators</div></div>
     `;
   }
   if(stage==='Machining'){
-    const procOpts = ['CNC Polish','VMC Drilling','VMC Shape Cutting'];
+    const procTypes = companyScoped(DB.processTypes||[]);
+    const opNos = [1,2,3,4,5,6];
     return `
-      <div class="col-3"><label class="form-label">MACHINE (CNC/VMC)</label><select class="form-select form-select-sm" id="ent_machine">${machines.map(m=>`<option value="${m.id}" ${e.machineId===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></div>
-      <div class="col-3"><label class="form-label">PROCESS TYPE</label><select class="form-select form-select-sm" id="ent_process">${procOpts.map(p=>`<option ${e.processType===p?'selected':''}>${p}</option>`).join('')}</select></div>
-      <div class="col-3"><label class="form-label">HOUR SLOT</label><input class="form-control form-control-sm" id="ent_hour" placeholder="08:00-09:00" value="${esc(v(e.hour,''))}"></div>
+      <div class="col-3"><label class="form-label">MACHINE (CNC/VMC)</label><select class="form-select form-select-sm" id="ent_machine" onchange="const m=(DB.machines||[]).find(x=>x.id===this.value); if(m&&m.defaultOperationNo) document.getElementById('ent_opno').value=m.defaultOperationNo;">${machines.map(m=>`<option value="${m.id}" ${e.machineId===m.id?'selected':''}>${esc(m.name)}${m.defaultOperationNo?' (Op '+m.defaultOperationNo+')':''}</option>`).join('')}</select></div>
+      <div class="col-2"><label class="form-label">OPERATION NO.</label><select class="form-select form-select-sm" id="ent_opno">${opNos.map(n=>`<option value="${n}" ${Number(e.operationNo)===n?'selected':''}>${n===1?'1st':n===2?'2nd':n===3?'3rd':n+'th'} Operation</option>`).join('')}</select></div>
+      <div class="col-3"><label class="form-label">PROCESS TYPE</label><select class="form-select form-select-sm" id="ent_process">${procTypes.map(p=>`<option ${e.processType===p.name?'selected':''}>${esc(p.name)}</option>`).join('') || '<option value="">Add a process type first</option>'}</select></div>
+      <div class="col-2"><label class="form-label">HOUR SLOT</label><input class="form-control form-control-sm" id="ent_hour" placeholder="08:00-09:00" value="${esc(v(e.hour,''))}"></div>
       <div class="col-2"><label class="form-label">QTY DONE (Pcs)</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="${v(e.qtyProduced,35)}"></div>
       <div class="col-3"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" id="ent_operator" placeholder="Operator name" value="${esc(v(e.operator,''))}"></div>
     `;
@@ -3109,19 +3279,21 @@ function entryFieldsHtml(stage, machines, e){
   if(stage==='Final Inspection'){
     return `
       <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" id="ent_date" value="${v(e.date,todayISO())}"></div>
+      <div class="col-3"><label class="form-label">MACHINE</label>${loggedMachineSelectHtml('ent_machinesel', e.machineSelect)}</div>
       <div class="col-3"><label class="form-label">QTY CHECKED</label><input type="number" class="form-control form-control-sm" id="ent_qtychecked" value="${v(e.qtyChecked,50)}"></div>
       <div class="col-2"><label class="form-label">QTY PASSED</label><input type="number" class="form-control form-control-sm" id="ent_qtypassed" value="${v(e.qtyPassed,47)}"></div>
-      <div class="col-2"><label class="form-label">QTY REJECTED</label><input type="number" class="form-control form-control-sm" id="ent_qtyrejected" value="${v(e.qtyRejected,3)}"></div>
-      <div class="col-2"><label class="form-label">INSPECTOR</label><input class="form-control form-control-sm" id="ent_inspector" placeholder="Name" value="${esc(v(e.inspector,''))}"></div>
-      <div class="col-12"><label class="form-label">REMARKS</label><input class="form-control form-control-sm" id="ent_remarks" placeholder="Rejection reason if any" value="${esc(v(e.remarks,''))}"></div>
+      <div class="col-1"><label class="form-label">QTY REJ.</label><input type="number" class="form-control form-control-sm" id="ent_qtyrejected" value="${v(e.qtyRejected,3)}"></div>
+      <div class="col-4"><label class="form-label">INSPECTOR</label><input class="form-control form-control-sm" id="ent_inspector" placeholder="Name" value="${esc(v(e.inspector,''))}"></div>
+      <div class="col-8"><label class="form-label">REMARKS</label><input class="form-control form-control-sm" id="ent_remarks" placeholder="Rejection reason if any" value="${esc(v(e.remarks,''))}"></div>
     `;
   }
   if(stage==='Dispatch'){
     return `
       <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" id="ent_date" value="${v(e.date,todayISO())}"></div>
-      <div class="col-3"><label class="form-label">QTY DISPATCHED</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="${v(e.qtyProduced,50)}"></div>
-      <div class="col-3"><label class="form-label">VEHICLE NO</label><input class="form-control form-control-sm" id="ent_vehicle" placeholder="TN-38-AB-1234" value="${esc(v(e.vehicleNo,''))}"></div>
-      <div class="col-3"><label class="form-label">DRIVER NAME</label><input class="form-control form-control-sm" id="ent_driver" placeholder="Driver name" value="${esc(v(e.driverName,''))}"></div>
+      <div class="col-3"><label class="form-label">MACHINE</label>${loggedMachineSelectHtml('ent_machinesel', e.machineSelect)}</div>
+      <div class="col-2"><label class="form-label">QTY DISPATCHED</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="${v(e.qtyProduced,50)}"></div>
+      <div class="col-2"><label class="form-label">VEHICLE NO</label><input class="form-control form-control-sm" id="ent_vehicle" placeholder="TN-38-AB-1234" value="${esc(v(e.vehicleNo,''))}"></div>
+      <div class="col-2"><label class="form-label">DRIVER NAME</label><input class="form-control form-control-sm" id="ent_driver" placeholder="Driver name" value="${esc(v(e.driverName,''))}"></div>
     `;
   }
   return '';
@@ -3173,29 +3345,36 @@ function renderStageTab(j, stage){
 function renderStageEntries(j, stage, entries){
   if(!entries.length) return `<div class="empty-state"><i class="fa-solid fa-clock"></i>No entries logged yet for this stage</div>`;
   const editIcon = (id)=>`<td><span class="icon-btn" data-jc-edit-entry="${id}" data-jc-id="${j.id}" data-stage="${stage}" title="Edit Entry"><i class="fa-solid fa-pen"></i></span></td>`;
+  if(stage==='Allocation'){
+    return `<table class="pp-table"><thead><tr><th>Date</th><th>Qty Allocated</th><th>Allocated To</th><th>Remarks</th><th></th></tr></thead><tbody>
+    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.qtyProduced}</td><td>${esc(e.allocatedTo||'-')}</td><td>${esc(e.remarks||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
+    </tbody></table>`;
+  }
   if(stage==='Cutting'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Qty</th><th>Outer Dia</th><th>Total Length</th><th>Weight</th><th>Operator</th><th></th></tr></thead><tbody>
+    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Qty</th><th>Outer Dia</th><th>Total Length</th><th>Product Weight</th><th>Operator</th><th></th></tr></thead><tbody>
     ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.outerDia} mm</td><td class="mono">${e.totalLength} mm</td><td class="mono">${e.weight} Kg</td><td>${esc(e.operator||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
     </tbody></table>`;
   }
   if(stage==='Forging'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Qty</th><th>OD1/OD2</th><th>Length</th><th>Step Len</th><th>Bore Dia</th><th>Weight</th><th>Operator</th><th></th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.outerDia1}/${e.outerDia2}</td><td class="mono">${e.totalLength}</td><td class="mono">${e.stepLength}</td><td class="mono">${e.boreDia}</td><td class="mono">${e.weight} Kg</td><td>${esc(e.operator||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
+    const opsOf = e => Array.isArray(e.operators) ? e.operators.join(', ') : (e.operator||'-');
+    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Qty</th><th>OD1/OD2</th><th>Length</th><th>Step Len</th><th>Bore Dia</th><th>Product Weight</th><th>Operator(s)</th><th></th></tr></thead><tbody>
+    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.outerDia1}/${e.outerDia2}</td><td class="mono">${e.totalLength}</td><td class="mono">${e.stepLength}</td><td class="mono">${e.boreDia}</td><td class="mono">${e.weight} Kg</td><td>${esc(opsOf(e))}</td>${editIcon(e.id)}</tr>`).join('')}
     </tbody></table>`;
   }
   if(stage==='Machining'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Process</th><th>Qty</th><th>Operator</th><th></th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td>${esc(e.processType||'-')}</td><td class="mono">${e.qtyProduced}</td><td>${esc(e.operator||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
+    const opLabel = n => n?({1:'1st',2:'2nd',3:'3rd'}[n]||(n+'th')) : '-';
+    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Operation</th><th>Process</th><th>Qty</th><th>Operator</th><th></th></tr></thead><tbody>
+    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td>${opLabel(e.operationNo)}</td><td>${esc(e.processType||'-')}</td><td class="mono">${e.qtyProduced}</td><td>${esc(e.operator||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
     </tbody></table>`;
   }
   if(stage==='Final Inspection'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Checked</th><th>Passed</th><th>Rejected</th><th>Inspector</th><th>Remarks</th><th></th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.qtyChecked}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${e.qtyPassed}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${e.qtyRejected}</td><td>${esc(e.inspector||'-')}</td><td>${esc(e.remarks||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
+    return `<table class="pp-table"><thead><tr><th>Date</th><th>Machine</th><th>Checked</th><th>Passed</th><th>Rejected</th><th>Inspector</th><th>Remarks</th><th></th></tr></thead><tbody>
+    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td>${esc(e.machineSelect||'-')}</td><td class="mono">${e.qtyChecked}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${e.qtyPassed}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${e.qtyRejected}</td><td>${esc(e.inspector||'-')}</td><td>${esc(e.remarks||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
     </tbody></table>`;
   }
   if(stage==='Dispatch'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Qty Dispatched</th><th>Vehicle No</th><th>Driver</th><th></th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.vehicleNo||'-'}</td><td>${esc(e.driverName||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
+    return `<table class="pp-table"><thead><tr><th>Date</th><th>Machine</th><th>Qty Dispatched</th><th>Vehicle No</th><th>Driver</th><th></th></tr></thead><tbody>
+    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td>${esc(e.machineSelect||'-')}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.vehicleNo||'-'}</td><td>${esc(e.driverName||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
     </tbody></table>`;
   }
   return '';
@@ -3208,16 +3387,19 @@ function jcUpdateEntry(jcId, stage, entryId){
   if(idx<0) return;
   const g = id=>document.getElementById(id);
   let updated = { ...st.entries[idx] };
-  if(stage==='Cutting'){
+  if(stage==='Allocation'){
+    updated = {...updated, date:g('ent_date').value, qtyProduced:Number(g('ent_qty').value)||0, allocatedTo:g('ent_allocatedto').value, remarks:g('ent_remarks').value};
+  } else if(stage==='Cutting'){
     updated = {...updated, machineId:g('ent_machine').value, hour:g('ent_hour').value, qtyProduced:Number(g('ent_qty').value)||0, outerDia:Number(g('ent_dia').value)||0, totalLength:Number(g('ent_len').value)||0, weight:Number(g('ent_weight').value)||0, operator:g('ent_operator').value};
   } else if(stage==='Forging'){
-    updated = {...updated, machineId:g('ent_machine').value, hour:g('ent_hour').value, qtyProduced:Number(g('ent_qty').value)||0, outerDia1:Number(g('ent_dia1').value)||0, outerDia2:Number(g('ent_dia2').value)||0, totalLength:Number(g('ent_len').value)||0, stepLength:Number(g('ent_steplen').value)||0, boreDia:Number(g('ent_boredia').value)||0, weight:Number(g('ent_weight').value)||0, operator:g('ent_operator').value};
+    const operators = g('ent_operators') ? Array.from(g('ent_operators').selectedOptions).map(o=>o.value).filter(Boolean) : [];
+    updated = {...updated, machineId:g('ent_machine').value, hour:g('ent_hour').value, qtyProduced:Number(g('ent_qty').value)||0, outerDia1:Number(g('ent_dia1').value)||0, outerDia2:Number(g('ent_dia2').value)||0, totalLength:Number(g('ent_len').value)||0, stepLength:Number(g('ent_steplen').value)||0, boreDia:Number(g('ent_boredia').value)||0, weight:Number(g('ent_weight').value)||0, operators, operator:undefined};
   } else if(stage==='Machining'){
-    updated = {...updated, machineId:g('ent_machine').value, hour:g('ent_hour').value, processType:g('ent_process').value, qtyProduced:Number(g('ent_qty').value)||0, operator:g('ent_operator').value};
+    updated = {...updated, machineId:g('ent_machine').value, operationNo:Number(g('ent_opno').value)||null, hour:g('ent_hour').value, processType:g('ent_process').value, qtyProduced:Number(g('ent_qty').value)||0, operator:g('ent_operator').value};
   } else if(stage==='Final Inspection'){
-    updated = {...updated, date:g('ent_date').value, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
+    updated = {...updated, date:g('ent_date').value, machineSelect:g('ent_machinesel').value, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
   } else if(stage==='Dispatch'){
-    updated = {...updated, date:g('ent_date').value, qtyProduced:Number(g('ent_qty').value)||0, vehicleNo:g('ent_vehicle').value, driverName:g('ent_driver').value};
+    updated = {...updated, date:g('ent_date').value, machineSelect:g('ent_machinesel').value, qtyProduced:Number(g('ent_qty').value)||0, vehicleNo:g('ent_vehicle').value, driverName:g('ent_driver').value};
   }
   st.entries[idx] = updated;
   STATE.jcEditingEntryId = null; STATE.jcEditingEntryStage = null;
@@ -4673,51 +4855,92 @@ function seedDB(){
   ];
 
   const vendors = [
-    { id:'V1', companyId:'C1', name:'SAIL Steel Distributors', phone:'9843011223', material:'Steel Round Bars', address:'Coimbatore' },
-    { id:'V2', companyId:'C3', name:'Tata Steel Agency', phone:'9843033445', material:'Steel Rods', address:'Erode' },
-    { id:'V3', companyId:'C2', name:'Reliance Polymers', phone:'9843055667', material:'HDPE/PP Granules', address:'Coimbatore' },
-    { id:'V4', companyId:'C2', name:'GreenCycle Recyclers', phone:'9843077889', material:'Plastic Recycling Outsource', address:'Tirupur' }
+    { id:'V1', companyId:'C1', name:'SAIL Steel Distributors', phone:'9843011223', material:'Steel Round Bars', address:'Coimbatore', gstin:'33AABCS1234K1Z7', termsConditions:'Payment: Net 30 from delivery. Material to be inspected within 48 hours of receipt.' },
+    { id:'V2', companyId:'C3', name:'Tata Steel Agency', phone:'9843033445', material:'Steel Rods', address:'Erode', gstin:'33AABCT5678L1Z3', termsConditions:'Payment: Net 30 from delivery. Freight paid by vendor (FOR destination).' },
+    { id:'V3', companyId:'C2', name:'Reliance Polymers', phone:'9843055667', material:'HDPE/PP Granules', address:'Coimbatore', gstin:'33AABCR9012M1Z9', termsConditions:'Payment: Net 15 from delivery. Batch test certificate required with every consignment.' },
+    { id:'V4', companyId:'C2', name:'GreenCycle Recyclers', phone:'9843077889', material:'Plastic Recycling Outsource', address:'Tirupur', gstin:'33AABCG3456N1Z5', termsConditions:'Recycled material returned within 10 working days of dispatch.' }
   ];
 
+  function cncVmcMachines(companyId, prefix, existing){
+    const ops = [4,1,3,2,5,6,1,2,3,4,5,6];
+    const list = [];
+    for(let i=1;i<=12;i++){
+      const name = 'CNC-'+String(i).padStart(2,'0');
+      const found = existing.find(m=>m.name===name);
+      list.push(found || { id:prefix+'-CNC'+i, companyId, name, type:'Machining', status:'running', defaultOperationNo: ops[i-1] });
+      if(found) found.defaultOperationNo = ops[i-1];
+    }
+    const vmcOps = [1,2,3,4,5,6];
+    for(let i=1;i<=6;i++){
+      const name = 'VMC-'+String(i).padStart(2,'0');
+      const found = existing.find(m=>m.name===name);
+      list.push(found || { id:prefix+'-VMC'+i, companyId, name, type:'Machining', status:'running', defaultOperationNo: vmcOps[i-1] });
+      if(found) found.defaultOperationNo = vmcOps[i-1];
+    }
+    return list;
+  }
+  const c1MachiningExisting = [
+    { id:'M5', companyId:'C1', name:'CNC-01', type:'Machining', status:'running' },
+    { id:'M6', companyId:'C1', name:'VMC-01', type:'Machining', status:'running' },
+    { id:'M7', companyId:'C1', name:'VMC-02', type:'Machining', status:'running' }
+  ];
+  const c3MachiningExisting = [
+    { id:'M10', companyId:'C3', name:'CNC-01', type:'Machining', status:'running' },
+    { id:'M11', companyId:'C3', name:'VMC-01', type:'Machining', status:'running' }
+  ];
   const machines = [
     { id:'M1', companyId:'C1', name:'Cutting Machine 1', type:'Cutting', status:'running' },
     { id:'M2', companyId:'C1', name:'Cutting Machine 2', type:'Cutting', status:'running' },
     { id:'M3', companyId:'C1', name:'Forging Furnace 1', type:'Forging', status:'running' },
     { id:'M4', companyId:'C1', name:'Forging Furnace 2', type:'Forging', status:'idle' },
-    { id:'M5', companyId:'C1', name:'CNC-01', type:'Machining', status:'running' },
-    { id:'M6', companyId:'C1', name:'VMC-01', type:'Machining', status:'running' },
-    { id:'M7', companyId:'C1', name:'VMC-02', type:'Machining', status:'running' },
+    ...cncVmcMachines('C1','C1',c1MachiningExisting),
     { id:'M8', companyId:'C3', name:'Cutting Machine 1', type:'Cutting', status:'running' },
     { id:'M9', companyId:'C3', name:'Forging Furnace 1', type:'Forging', status:'running' },
-    { id:'M10', companyId:'C3', name:'CNC-01', type:'Machining', status:'running' },
-    { id:'M11', companyId:'C3', name:'VMC-01', type:'Machining', status:'running' },
+    ...cncVmcMachines('C3','C3',c3MachiningExisting),
     { id:'M12', companyId:'C2', name:'Injection Molding M/c 1', type:'Molding', status:'running' },
     { id:'M13', companyId:'C2', name:'Injection Molding M/c 2', type:'Molding', status:'running' },
     { id:'M14', companyId:'C2', name:'Finishing Line 1', type:'Finishing', status:'running' }
   ];
 
+  const processTypes = [
+    { id:'PT-C1-1', companyId:'C1', name:'CNC Polish' },
+    { id:'PT-C1-2', companyId:'C1', name:'VMC Drilling' },
+    { id:'PT-C1-3', companyId:'C1', name:'VMC Shape Cutting' },
+    { id:'PT-C3-1', companyId:'C3', name:'CNC Polish' },
+    { id:'PT-C3-2', companyId:'C3', name:'VMC Drilling' },
+    { id:'PT-C3-3', companyId:'C3', name:'VMC Shape Cutting' }
+  ];
+
+  const tools = [
+    { id:'TL1', companyId:'C1', name:'Carbide Insert CNMG120408', category:'Insert', machineType:'CNC', unit:'Pcs', currentStock:48, lowStockLevel:20, highStockLevel:150, ratedLifeHours:80, usedLifeHours:52, status:'active' },
+    { id:'TL2', companyId:'C1', name:'HSS Drill Bit 12mm', category:'Drill', machineType:'VMC', unit:'Pcs', currentStock:12, lowStockLevel:15, highStockLevel:60, ratedLifeHours:60, usedLifeHours:55, status:'active' },
+    { id:'TL3', companyId:'C1', name:'Carbide Endmill 10mm', category:'Endmill', machineType:'VMC', unit:'Pcs', currentStock:30, lowStockLevel:10, highStockLevel:80, ratedLifeHours:100, usedLifeHours:20, status:'active' },
+    { id:'TL4', companyId:'C3', name:'Carbide Insert DNMG150608', category:'Insert', machineType:'CNC', unit:'Pcs', currentStock:35, lowStockLevel:20, highStockLevel:150, ratedLifeHours:80, usedLifeHours:30, status:'active' },
+    { id:'TL5', companyId:'C3', name:'HSS Drill Bit 8mm', category:'Drill', machineType:'VMC', unit:'Pcs', currentStock:8, lowStockLevel:15, highStockLevel:60, ratedLifeHours:60, usedLifeHours:58, status:'active' }
+  ];
+
   const rawMaterials = [
-    { id:'RM1', companyId:'C1', name:'Steel Round Bar 40mm', unit:'Kg', currentStock:4200, reorderLevel:1000, dailyAvg:180 },
-    { id:'RM2', companyId:'C1', name:'Steel Round Bar 60mm', unit:'Kg', currentStock:850, reorderLevel:1000, dailyAvg:140 },
-    { id:'RM3', companyId:'C1', name:'Steel Round Bar 80mm', unit:'Kg', currentStock:2600, reorderLevel:800, dailyAvg:95 },
-    { id:'RM9', companyId:'C1', name:'Steel Round Bar 70mm', unit:'Kg', currentStock:1900, reorderLevel:700, dailyAvg:120 },
-    { id:'RM4', companyId:'C3', name:'Steel Round Bar 50mm', unit:'Kg', currentStock:3100, reorderLevel:900, dailyAvg:160 },
-    { id:'RM5', companyId:'C3', name:'Steel Round Bar 35mm', unit:'Kg', currentStock:620, reorderLevel:700, dailyAvg:110 },
-    { id:'RM10', companyId:'C3', name:'Steel Round Bar 45mm', unit:'Kg', currentStock:2400, reorderLevel:800, dailyAvg:150 },
-    { id:'RM6', companyId:'C2', name:'HDPE Granules', unit:'Kg', currentStock:5400, reorderLevel:1500, dailyAvg:320 },
-    { id:'RM7', companyId:'C2', name:'PP Granules', unit:'Kg', currentStock:1200, reorderLevel:1500, dailyAvg:210 },
-    { id:'RM8', companyId:'C2', name:'Recycled Regrind', unit:'Kg', currentStock:780, reorderLevel:500, dailyAvg:90 }
+    { id:'RM1', companyId:'C1', name:'Steel Round Bar 40mm', unit:'Kg', currentStock:4200, reorderLevel:1000, highStockLevel:5000, dailyAvg:180 },
+    { id:'RM2', companyId:'C1', name:'Steel Round Bar 60mm', unit:'Kg', currentStock:850, reorderLevel:1000, highStockLevel:4500, dailyAvg:140 },
+    { id:'RM3', companyId:'C1', name:'Steel Round Bar 80mm', unit:'Kg', currentStock:2600, reorderLevel:800, highStockLevel:4000, dailyAvg:95 },
+    { id:'RM9', companyId:'C1', name:'Steel Round Bar 70mm', unit:'Kg', currentStock:1900, reorderLevel:700, highStockLevel:3500, dailyAvg:120 },
+    { id:'RM4', companyId:'C3', name:'Steel Round Bar 50mm', unit:'Kg', currentStock:3100, reorderLevel:900, highStockLevel:4500, dailyAvg:160 },
+    { id:'RM5', companyId:'C3', name:'Steel Round Bar 35mm', unit:'Kg', currentStock:620, reorderLevel:700, highStockLevel:3500, dailyAvg:110 },
+    { id:'RM10', companyId:'C3', name:'Steel Round Bar 45mm', unit:'Kg', currentStock:2400, reorderLevel:800, highStockLevel:4000, dailyAvg:150 },
+    { id:'RM6', companyId:'C2', name:'HDPE Granules', unit:'Kg', currentStock:5400, reorderLevel:1500, highStockLevel:7000, dailyAvg:320 },
+    { id:'RM7', companyId:'C2', name:'PP Granules', unit:'Kg', currentStock:1200, reorderLevel:1500, highStockLevel:6000, dailyAvg:210 },
+    { id:'RM8', companyId:'C2', name:'Recycled Regrind', unit:'Kg', currentStock:780, reorderLevel:500, highStockLevel:2500, dailyAvg:90 }
   ];
 
   const finishedInventory = [
-    { id:'FI1', companyId:'C1', name:'Flange Forging - FL40', unit:'Pcs', currentStock:340 },
-    { id:'FI2', companyId:'C1', name:'Shaft Forging - SH60', unit:'Pcs', currentStock:120 },
-    { id:'FI6', companyId:'C1', name:'Gear Blank - GB80', unit:'Pcs', currentStock:12 },
-    { id:'FI3', companyId:'C3', name:'Hub Forging - HB50', unit:'Pcs', currentStock:210 },
-    { id:'FI7', companyId:'C3', name:'Brake Drum Forging - BD65', unit:'Pcs', currentStock:18 },
-    { id:'FI4', companyId:'C2', name:'Plastic Crate - PC100', unit:'Pcs', currentStock:1450 },
-    { id:'FI5', companyId:'C2', name:'Plastic Pallet - PP200', unit:'Pcs', currentStock:530 },
-    { id:'FI8', companyId:'C2', name:'Storage Bin - SB150', unit:'Pcs', currentStock:40 }
+    { id:'FI1', companyId:'C1', name:'Flange Forging - FL40', unit:'Pcs', currentStock:340, lowStockLevel:50, highStockLevel:600 },
+    { id:'FI2', companyId:'C1', name:'Shaft Forging - SH60', unit:'Pcs', currentStock:120, lowStockLevel:30, highStockLevel:400 },
+    { id:'FI6', companyId:'C1', name:'Gear Blank - GB80', unit:'Pcs', currentStock:12, lowStockLevel:20, highStockLevel:300 },
+    { id:'FI3', companyId:'C3', name:'Hub Forging - HB50', unit:'Pcs', currentStock:210, lowStockLevel:40, highStockLevel:500 },
+    { id:'FI7', companyId:'C3', name:'Brake Drum Forging - BD65', unit:'Pcs', currentStock:18, lowStockLevel:25, highStockLevel:300 },
+    { id:'FI4', companyId:'C2', name:'Plastic Crate - PC100', unit:'Pcs', currentStock:1450, lowStockLevel:200, highStockLevel:2500 },
+    { id:'FI5', companyId:'C2', name:'Plastic Pallet - PP200', unit:'Pcs', currentStock:530, lowStockLevel:100, highStockLevel:1200 },
+    { id:'FI8', companyId:'C2', name:'Storage Bin - SB150', unit:'Pcs', currentStock:40, lowStockLevel:50, highStockLevel:800 }
   ];
 
   const saleOrders = [
@@ -4742,24 +4965,27 @@ function seedDB(){
   ];
 
   const purchaseOrders = [
-    { id:'PO-THT-501', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 40mm', qty:3000, rate:62, orderDate:'2026-08-01', status:'received' },
-    { id:'PO-THT-502', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 60mm', qty:1500, rate:64, orderDate:'2026-08-15', status:'partial' },
-    { id:'PO-THT-503', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 70mm', qty:2000, rate:66, orderDate:'2026-07-28', status:'received' },
-    { id:'PO-STF-501', companyId:'C3', vendorId:'V2', item:'Steel Round Bar 50mm', qty:2500, rate:63, orderDate:'2026-08-03', status:'received' },
-    { id:'PO-STF-502', companyId:'C3', vendorId:'V2', item:'Steel Round Bar 45mm', qty:1800, rate:61, orderDate:'2026-07-30', status:'received' },
-    { id:'PO-TMT-501', companyId:'C2', vendorId:'V3', item:'HDPE Granules', qty:4000, rate:88, orderDate:'2026-08-05', status:'received' },
-    { id:'PO-TMT-502', companyId:'C2', vendorId:'V4', item:'Recycled Regrind (Outsource)', qty:500, rate:35, orderDate:'2026-08-18', status:'sent', isOutsource:true },
-    { id:'PO-TMT-503', companyId:'C2', vendorId:'V3', item:'PP Granules', qty:3000, rate:92, orderDate:'2026-07-29', status:'received' }
+    { id:'PO-THT-501', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 40mm', qty:3000, rate:62, orderDate:'2026-08-01', expectedDate:'2026-08-08', termsConditions:'Payment: Net 30 from delivery.', status:'received' },
+    { id:'PO-THT-502', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 60mm', qty:1500, rate:64, orderDate:'2026-08-15', expectedDate:'2026-08-22', termsConditions:'Payment: Net 30 from delivery.', status:'partial' },
+    { id:'PO-THT-503', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 70mm', qty:2000, rate:66, orderDate:'2026-07-28', expectedDate:'2026-08-04', termsConditions:'Payment: Net 30 from delivery.', status:'received' },
+    { id:'PO-STF-501', companyId:'C3', vendorId:'V2', item:'Steel Round Bar 50mm', qty:2500, rate:63, orderDate:'2026-08-03', expectedDate:'2026-08-10', termsConditions:'Payment: Net 30 from delivery. Freight paid by vendor (FOR destination).', status:'received' },
+    { id:'PO-STF-502', companyId:'C3', vendorId:'V2', item:'Steel Round Bar 45mm', qty:1800, rate:61, orderDate:'2026-07-30', expectedDate:'2026-08-06', termsConditions:'Payment: Net 30 from delivery. Freight paid by vendor (FOR destination).', status:'received' },
+    { id:'PO-TMT-501', companyId:'C2', vendorId:'V3', item:'HDPE Granules', qty:4000, rate:88, orderDate:'2026-08-05', expectedDate:'2026-08-12', termsConditions:'Payment: Net 15 from delivery. Batch test certificate required.', status:'received' },
+    { id:'PO-TMT-502', companyId:'C2', vendorId:'V4', item:'Recycled Regrind (Outsource)', qty:500, rate:35, orderDate:'2026-08-18', expectedDate:'2026-08-28', termsConditions:'Recycled material returned within 10 working days of dispatch.', status:'sent', isOutsource:true },
+    { id:'PO-TMT-503', companyId:'C2', vendorId:'V3', item:'PP Granules', qty:3000, rate:92, orderDate:'2026-07-29', expectedDate:'2026-08-05', termsConditions:'Payment: Net 15 from delivery. Batch test certificate required.', status:'received' }
   ];
 
-  const STAGES = ['Cutting','Forging','Machining','Final Inspection','Dispatch'];
+  const STAGES = ['Allocation','Cutting','Forging','Machining','Final Inspection','Dispatch'];
 
   function jcStage(status, entries){ return { status, entries }; }
 
   const jobCards = [
-    { id:'JC-THT-2001', companyId:'C1', soId:'SO-THT-1001', item:'Flange Forging FL40', qty:500, currentStage:2, stageStatus:'in-progress',
+    { id:'JC-THT-2001', companyId:'C1', soId:'SO-THT-1001', item:'Flange Forging FL40', qty:500, currentStage:3, stageStatus:'in-progress',
       createdDate:'2026-08-06', priority:'high',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-08-05', qtyProduced:500, allocatedTo:'Cutting Line 1', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('done',[
           {id:uid('E'), machineId:'M1', date:'2026-08-06', hour:'08:00-09:00', qtyProduced:42, outerDia:40.2, totalLength:120.5, weight:3.15, operator:'Selvam'},
           {id:uid('E'), machineId:'M1', date:'2026-08-06', hour:'09:00-10:00', qtyProduced:45, outerDia:40.1, totalLength:120.3, weight:3.12, operator:'Selvam'},
@@ -4777,9 +5003,12 @@ function seedDB(){
         Dispatch: jcStage('pending',[])
       }
     },
-    { id:'JC-THT-2002', companyId:'C1', soId:'SO-THT-1002', item:'Shaft Forging SH60', qty:200, currentStage:0, stageStatus:'in-progress',
+    { id:'JC-THT-2002', companyId:'C1', soId:'SO-THT-1002', item:'Shaft Forging SH60', qty:200, currentStage:1, stageStatus:'in-progress',
       createdDate:'2026-08-11', priority:'medium',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-08-11', qtyProduced:200, allocatedTo:'Cutting Line 2', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('in-progress',[
           {id:uid('E'), machineId:'M2', date:'2026-08-20', hour:'10:00-11:00', qtyProduced:18, outerDia:60.1, totalLength:150.2, weight:5.4, operator:'Ravi'}
         ]),
@@ -4787,9 +5016,12 @@ function seedDB(){
         'Final Inspection': jcStage('pending',[]), Dispatch: jcStage('pending',[])
       }
     },
-    { id:'JC-THT-2003', companyId:'C1', soId:'SO-THT-1003', item:'Gear Blank GB80', qty:300, currentStage:4, stageStatus:'completed',
+    { id:'JC-THT-2003', companyId:'C1', soId:'SO-THT-1003', item:'Gear Blank GB80', qty:300, currentStage:5, stageStatus:'completed',
       createdDate:'2026-08-02', priority:'high',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-08-01', qtyProduced:300, allocatedTo:'Cutting Line 1', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('done',[
           {id:uid('E'), machineId:'M1', date:'2026-08-02', hour:'08:00-09:00', qtyProduced:152, outerDia:80.2, totalLength:95.4, weight:4.6, operator:'Selvam'},
           {id:uid('E'), machineId:'M2', date:'2026-08-02', hour:'09:00-10:00', qtyProduced:153, outerDia:80.1, totalLength:95.3, weight:4.58, operator:'Ravi'}
@@ -4810,9 +5042,12 @@ function seedDB(){
         ])
       }
     },
-    { id:'JC-THT-2004', companyId:'C1', soId:'SO-THT-1004', item:'Hub Forging FL55', qty:250, currentStage:4, stageStatus:'completed',
+    { id:'JC-THT-2004', companyId:'C1', soId:'SO-THT-1004', item:'Hub Forging FL55', qty:250, currentStage:5, stageStatus:'completed',
       createdDate:'2026-08-13', priority:'medium',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-08-12', qtyProduced:250, allocatedTo:'Cutting Line 2', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('done',[
           {id:uid('E'), machineId:'M1', date:'2026-08-13', hour:'08:00-09:00', qtyProduced:125, outerDia:55.3, totalLength:105.2, weight:3.9, operator:'Selvam'},
           {id:uid('E'), machineId:'M2', date:'2026-08-13', hour:'09:00-10:00', qtyProduced:126, outerDia:55.2, totalLength:105.1, weight:3.88, operator:'Ravi'}
@@ -4833,9 +5068,12 @@ function seedDB(){
       }
     },
 
-    { id:'JC-STF-3001', companyId:'C3', soId:'SO-STF-1001', item:'Hub Forging HB50', qty:350, currentStage:3, stageStatus:'in-progress',
+    { id:'JC-STF-3001', companyId:'C3', soId:'SO-STF-1001', item:'Hub Forging HB50', qty:350, currentStage:4, stageStatus:'in-progress',
       createdDate:'2026-08-09', priority:'high',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-08-08', qtyProduced:350, allocatedTo:'Cutting Line 1', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('done',[
           {id:uid('E'), machineId:'M8', date:'2026-08-09', hour:'08:00-09:00', qtyProduced:44, outerDia:50.2, totalLength:110.4, weight:2.9, operator:'Suresh'}
         ]),
@@ -4851,9 +5089,12 @@ function seedDB(){
         Dispatch: jcStage('pending',[])
       }
     },
-    { id:'JC-STF-3002', companyId:'C3', soId:'SO-STF-1002', item:'Brake Drum Forging BD65', qty:280, currentStage:4, stageStatus:'completed',
+    { id:'JC-STF-3002', companyId:'C3', soId:'SO-STF-1002', item:'Brake Drum Forging BD65', qty:280, currentStage:5, stageStatus:'completed',
       createdDate:'2026-08-01', priority:'high',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-07-31', qtyProduced:280, allocatedTo:'Cutting Line 1', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('done',[
           {id:uid('E'), machineId:'M8', date:'2026-08-01', hour:'08:00-09:00', qtyProduced:140, outerDia:65.4, totalLength:88.2, weight:4.1, operator:'Suresh'},
           {id:uid('E'), machineId:'M8', date:'2026-08-01', hour:'09:00-10:00', qtyProduced:140, outerDia:65.3, totalLength:88.1, weight:4.08, operator:'Suresh'}
@@ -4873,9 +5114,12 @@ function seedDB(){
         ])
       }
     },
-    { id:'JC-STF-3003', companyId:'C3', soId:'SO-STF-1003', item:'Fastener Blank FB20', qty:500, currentStage:4, stageStatus:'completed',
+    { id:'JC-STF-3003', companyId:'C3', soId:'SO-STF-1003', item:'Fastener Blank FB20', qty:500, currentStage:5, stageStatus:'completed',
       createdDate:'2026-08-12', priority:'medium',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-08-11', qtyProduced:500, allocatedTo:'Cutting Line 2', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('done',[
           {id:uid('E'), machineId:'M8', date:'2026-08-12', hour:'08:00-09:00', qtyProduced:250, outerDia:20.4, totalLength:45.2, weight:0.8, operator:'Suresh'},
           {id:uid('E'), machineId:'M8', date:'2026-08-12', hour:'09:00-10:00', qtyProduced:255, outerDia:20.3, totalLength:45.1, weight:0.79, operator:'Suresh'}
@@ -4894,9 +5138,12 @@ function seedDB(){
         ])
       }
     },
-    { id:'JC-STF-3004', companyId:'C3', soId:'SO-STF-1004', item:'Hub Forging HB55', qty:220, currentStage:0, stageStatus:'in-progress',
+    { id:'JC-STF-3004', companyId:'C3', soId:'SO-STF-1004', item:'Hub Forging HB55', qty:220, currentStage:1, stageStatus:'in-progress',
       createdDate:'2026-08-27', priority:'medium',
       stages:{
+        Allocation: jcStage('done',[
+          {id:uid('E'), date:'2026-08-27', qtyProduced:220, allocatedTo:'Cutting Line 1', remarks:'Material allocated for cutting'}
+        ]),
         Cutting: jcStage('in-progress',[
           {id:uid('E'), machineId:'M8', date:'2026-08-27', hour:'08:00-09:00', qtyProduced:48, outerDia:55.2, totalLength:104.5, weight:3.7, operator:'Suresh'}
         ]),
@@ -5084,7 +5331,7 @@ function seedDB(){
   ];
 
   return {
-    companies, users, customers, vendors, machines, rawMaterials, finishedInventory,
+    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes,
     saleOrders, purchaseOrders, STAGES, jobCards, plasticBatches, outsourcePOs,
     returns, debitNotes, scrapEntries, reworkEntries, assetCategories, assets,
     invoices, deliveryChallans, paymentReceipts, ewayBills,

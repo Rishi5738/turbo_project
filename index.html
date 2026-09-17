@@ -5732,12 +5732,99 @@ function applyRealCompanyDetails(db){
   return db;
 }
 
+/* ==========================================================================
+   SAFE DATA MIGRATION — adds new fields/collections introduced by later
+   feature work to data already saved in a user's browser, without ever
+   discarding their existing records (unlike the old "reseed on version
+   mismatch" behaviour this replaces).
+   ========================================================================== */
+function migrateDB(db){
+  db.vendors = db.vendors || [];
+  db.vendors.forEach(v=>{ if(v.gstin===undefined) v.gstin=''; if(v.termsConditions===undefined) v.termsConditions=''; });
+
+  db.purchaseOrders = db.purchaseOrders || [];
+  db.purchaseOrders.forEach(p=>{
+    if(p.expectedDate===undefined) p.expectedDate='';
+    if(p.termsConditions===undefined) p.termsConditions='';
+  });
+
+  db.saleOrders = db.saleOrders || [];
+  db.saleOrders.forEach(s=>{ if(s.reminderDate===undefined) s.reminderDate=''; });
+
+  db.rawMaterials = db.rawMaterials || [];
+  db.rawMaterials.forEach(r=>{ if(!r.highStockLevel) r.highStockLevel = Math.max(r.currentStock||0, (r.reorderLevel||0)*4, 1); });
+
+  db.finishedInventory = db.finishedInventory || [];
+  db.finishedInventory.forEach(f=>{
+    if(f.lowStockLevel===undefined) f.lowStockLevel = Math.max(1, Math.round((f.currentStock||0)*0.15));
+    if(f.highStockLevel===undefined) f.highStockLevel = Math.max(f.currentStock||0, (f.lowStockLevel||1)*4);
+  });
+
+  if(!db.tools){
+    db.tools = [];
+    (db.companies||[]).filter(c=>c.type==='forging').forEach(c=>{
+      db.tools.push(
+        { id:uid('TL'), companyId:c.id, name:'Carbide Insert (default)', category:'Insert', machineType:'CNC', unit:'Pcs', currentStock:20, lowStockLevel:10, highStockLevel:100, ratedLifeHours:80, usedLifeHours:0, status:'active' }
+      );
+    });
+  }
+
+  if(!db.processTypes){
+    db.processTypes = [];
+    (db.companies||[]).filter(c=>c.type==='forging').forEach(c=>{
+      ['CNC Polish','VMC Drilling','VMC Shape Cutting'].forEach((name,i)=>{
+        db.processTypes.push({ id:uid('PT'), companyId:c.id, name, expectedPerHour:[40,35,30][i] });
+      });
+    });
+  } else {
+    db.processTypes.forEach(p=>{ if(p.expectedPerHour===undefined) p.expectedPerHour=40; });
+  }
+
+  db.machines = db.machines || [];
+  const opsCnc = [4,1,3,2,5,6,1,2,3,4,5,6], opsVmc = [1,2,3,4,5,6];
+  (db.companies||[]).filter(c=>c.type==='forging').forEach(c=>{
+    const forCo = db.machines.filter(m=>m.companyId===c.id);
+    for(let i=1;i<=12;i++){
+      const name = 'CNC-'+String(i).padStart(2,'0');
+      let m = forCo.find(x=>x.name===name);
+      if(!m){ m = { id:uid('MC'), companyId:c.id, name, type:'Machining', status:'running' }; db.machines.push(m); }
+      if(!m.defaultOperationNo) m.defaultOperationNo = opsCnc[i-1];
+    }
+    for(let i=1;i<=6;i++){
+      const name = 'VMC-'+String(i).padStart(2,'0');
+      let m = forCo.find(x=>x.name===name);
+      if(!m){ m = { id:uid('MC'), companyId:c.id, name, type:'Machining', status:'running' }; db.machines.push(m); }
+      if(!m.defaultOperationNo) m.defaultOperationNo = opsVmc[i-1];
+    }
+  });
+
+  db.STAGES = db.STAGES || ['Cutting','Forging','Machining','Final Inspection','Dispatch'];
+  if(!db.STAGES.includes('Allocation')){
+    (db.jobCards||[]).forEach(j=>{
+      if(j.stages && !j.stages.Allocation){
+        j.stages.Allocation = { status:'done', entries:[
+          { id:uid('E'), date:j.createdDate||todayISO(), qtyProduced:j.qty||0, allocatedTo:'', remarks:'Auto-added during app upgrade' }
+        ]};
+        j.currentStage = (j.currentStage||0) + 1;
+      }
+    });
+    db.STAGES = ['Allocation', ...db.STAGES];
+  }
+
+  return db;
+}
+
 function loadDB(){
   const raw = localStorage.getItem(LS_KEY);
   if(raw){
     try{
       const parsed = JSON.parse(raw);
-      if(parsed._seedVersion === SEED_VERSION_2){ DB = parsed; return; }
+      if(parsed && parsed.companies && parsed.saleOrders){
+        DB = migrateDB(parsed);
+        DB._seedVersion = SEED_VERSION_2;
+        saveDB();
+        return;
+      }
     }catch(e){}
   }
   DB = applyRealCompanyDetails(seedDB());

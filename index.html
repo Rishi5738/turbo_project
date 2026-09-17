@@ -756,7 +756,8 @@ const NAV_MAP = {
       {id:'dc', label:'Delivery Challan', icon:'fa-truck-fast'},
       {id:'ewaybill', label:'E-Way Bill', icon:'fa-road'},
       {id:'payments', label:'Payment Receipts', icon:'fa-money-check-dollar'},
-      {id:'outstanding', label:'Outstanding', icon:'fa-scale-unbalanced'}
+      {id:'outstanding', label:'Outstanding', icon:'fa-scale-unbalanced'},
+      {id:'reminders', label:'Payment & Purchase Reminders', icon:'fa-bell'}
     ]},
     { section:'HRMS', items:[
       {id:'employees', label:'Employees', icon:'fa-id-badge'},
@@ -798,6 +799,7 @@ const NAV_MAP = {
       {id:'ewaybill', label:'E-Way Bill', icon:'fa-road'},
       {id:'payments', label:'Payment Receipts', icon:'fa-money-check-dollar'},
       {id:'outstanding', label:'Outstanding', icon:'fa-scale-unbalanced'},
+      {id:'reminders', label:'Payment & Purchase Reminders', icon:'fa-bell'},
       {id:'returns', label:'Returns / Debit Note', icon:'fa-rotate-left'}
     ]}
   ],
@@ -895,6 +897,7 @@ function renderMain(){
     ewaybill: renderEwayBill,
     payments: renderPayments,
     outstanding: renderOutstanding,
+    reminders: renderReminders,
     employees: renderEmployees,
     attendance: renderAttendance,
     shifts: renderShifts,
@@ -2976,6 +2979,9 @@ function submitNewPayment(){
   toast('Payment Receipt '+id+' recorded');
 }
 
+function remindersFor(type, partyId){
+  return (DB.reminders||[]).filter(r=>r.type===type && r.partyId===partyId).sort((a,b)=>b.reminderDate.localeCompare(a.reminderDate));
+}
 function renderOutstanding(){
   const list = companyScoped(DB.customers).filter(c=>c.outstanding>0).sort((a,b)=>b.outstanding-a.outstanding);
   const total = list.reduce((s,c)=>s+c.outstanding,0);
@@ -2983,14 +2989,131 @@ function renderOutstanding(){
     <div class="page-head"><div><h3>Outstanding</h3><div class="desc">${esc(currentCompany().name)} &middot; customer-wise pending receivables</div></div></div>
     <div class="kpi-row"><div class="kpi-card red"><div class="lbl">Total Outstanding</div><div class="val">${inr(total)}</div><div class="sub">across ${list.length} customers</div></div></div>
     <div class="card-pp"><table class="pp-table">
-      <thead><tr><th>Customer</th><th>GSTIN</th><th>Outstanding Amount</th><th>Last Payment</th></tr></thead>
+      <thead><tr><th>Customer</th><th>GSTIN</th><th>Outstanding Amount</th><th>Last Payment</th><th>Last Reminder</th><th></th></tr></thead>
       <tbody>${list.map(c=>{
         const lastPay = DB.paymentReceipts.filter(p=>p.customerId===c.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
-        return `<tr><td>${esc(c.name)}</td><td class="mono">${c.gstin}</td><td class="mono" style="color:var(--pp-red);font-weight:800">${inr(c.outstanding)}</td><td>${lastPay?fmtDate(lastPay.date)+' — '+inr(lastPay.amount):'No payment yet'}</td></tr>`;
-      }).join('') || `<tr><td colspan="4"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No outstanding dues</div></td></tr>`}</tbody>
+        const rems = remindersFor('debtor', c.id);
+        return `<tr><td>${esc(c.name)}</td><td class="mono">${c.gstin}</td><td class="mono" style="color:var(--pp-red);font-weight:800">${inr(c.outstanding)}</td><td>${lastPay?fmtDate(lastPay.date)+' — '+inr(lastPay.amount):'No payment yet'}</td>
+          <td>${rems[0]?fmtDate(rems[0].reminderDate):'Never'}</td>
+          <td><button class="btn-soft" data-add-reminder="debtor" data-party-id="${c.id}" data-amount="${c.outstanding}"><i class="fa-solid fa-bell me-1"></i>Remind</button></td></tr>`;
+      }).join('') || `<tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No outstanding dues</div></td></tr>`}</tbody>
     </table></div>
   `;
 }
+
+/* ==========================================================================
+   PAYMENT & PURCHASE REMINDERS — debtor (customer) & creditor (vendor) sides
+   ========================================================================== */
+function addReminderForm(type, partyId, amount){
+  const party = type==='debtor' ? getCustomer(partyId) : getVendor(partyId);
+  return `
+    <div class="row g-3">
+      <input type="hidden" id="remType" value="${type}">
+      <input type="hidden" id="remPartyId" value="${partyId}">
+      <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)">${type==='debtor'?'Customer':'Vendor'}: <b style="color:var(--pp-stone-800)">${esc(party?party.name:'-')}</b></div>
+      <div class="col-6"><label class="form-label">REMINDER DATE</label><input type="date" class="form-control" id="remDate" value="${todayISO()}"></div>
+      <div class="col-6"><label class="form-label">AMOUNT (₹)</label><input type="number" class="form-control" id="remAmount" value="${amount||0}"></div>
+      <div class="col-12"><label class="form-label">NOTE</label><textarea class="form-control" id="remNote" rows="2" placeholder="e.g. Called and reminded, promised payment by 25th"></textarea></div>
+    </div>
+  `;
+}
+function submitAddReminder(){
+  const c = currentCompany();
+  const type = document.getElementById('remType').value;
+  const partyId = document.getElementById('remPartyId').value;
+  DB.reminders = DB.reminders||[];
+  DB.reminders.push({
+    id:uid('REM'), companyId:c.id, type, partyId,
+    reminderDate:document.getElementById('remDate').value||todayISO(),
+    amount:Number(document.getElementById('remAmount').value)||0,
+    note:document.getElementById('remNote').value, status:'sent'
+  });
+  saveDB(); closeModal(); renderShell();
+  toast('Reminder logged');
+}
+function renderReminders(){
+  STATE.remTab = STATE.remTab || 'payment';
+  return `
+    <div class="page-head"><div><h3>Payment &amp; Purchase Reminders</h3><div class="desc">${esc(currentCompany().name)} &middot; debtor (customer) &amp; creditor (vendor) follow-ups</div></div></div>
+    <div class="tab-pp">
+      <div class="t ${STATE.remTab==='payment'?'active':''}" data-rem-tab="payment">Payment Reminders (Debtor)</div>
+      <div class="t ${STATE.remTab==='purchase'?'active':''}" data-rem-tab="purchase">Purchase Reminders (Creditor)</div>
+      <div class="t ${STATE.remTab==='report'?'active':''}" data-rem-tab="report">Payment Reports</div>
+    </div>
+    ${STATE.remTab==='payment' ? renderPaymentReminders() : STATE.remTab==='purchase' ? renderPurchaseReminders() : renderPaymentReport()}
+  `;
+}
+function renderPaymentReminders(){
+  const list = companyScoped(DB.customers).filter(c=>c.outstanding>0).sort((a,b)=>b.outstanding-a.outstanding);
+  return `
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Customer</th><th>Outstanding</th><th>Last Reminder</th><th>Reminders Logged</th><th></th></tr></thead>
+      <tbody>${list.map(c=>{
+        const rems = remindersFor('debtor', c.id);
+        return `<tr><td>${esc(c.name)}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${inr(c.outstanding)}</td>
+          <td>${rems[0]?fmtDate(rems[0].reminderDate):'Never'}</td><td class="mono">${rems.length}</td>
+          <td><button class="btn-soft" data-add-reminder="debtor" data-party-id="${c.id}" data-amount="${c.outstanding}"><i class="fa-solid fa-bell me-1"></i>Add Reminder</button></td></tr>`;
+      }).join('') || `<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No customers with outstanding dues</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function renderPurchaseReminders(){
+  const list = companyScoped(DB.purchaseOrders).filter(p=>p.status!=='received').sort((a,b)=>(a.expectedDate||'').localeCompare(b.expectedDate||''));
+  return `
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>PO No.</th><th>Vendor</th><th>Item</th><th>Amount</th><th>Expected Date</th><th>Last Reminder</th><th></th></tr></thead>
+      <tbody>${list.map(p=>{
+        const v = getVendor(p.vendorId);
+        const rems = remindersFor('creditor', p.vendorId);
+        const amount = p.qty*p.rate;
+        return `<tr><td class="mono">${p.id}</td><td>${esc(v?v.name:'-')}</td><td>${esc(p.item)}</td><td class="mono">${inr(amount)}</td>
+          <td>${p.expectedDate?fmtDate(p.expectedDate):'-'}</td><td>${rems[0]?fmtDate(rems[0].reminderDate):'Never'}</td>
+          <td><button class="btn-soft" data-add-reminder="creditor" data-party-id="${p.vendorId}" data-amount="${amount}"><i class="fa-solid fa-bell me-1"></i>Add Reminder</button></td></tr>`;
+      }).join('') || `<tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No pending purchase orders</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function renderPaymentReport(){
+  const list = companyScoped(DB.paymentReceipts).sort((a,b)=>b.date.localeCompare(a.date));
+  const total = list.reduce((s,p)=>s+p.amount,0);
+  const byMode = {};
+  list.forEach(p=>{ byMode[p.mode]=(byMode[p.mode]||0)+p.amount; });
+  return `
+    <div class="page-head-right mb-2"><button class="btn btn-pp" id="btnDownloadPaymentReport"><i class="fa-solid fa-file-csv me-1"></i>Download Report</button></div>
+    <div class="kpi-row">
+      <div class="kpi-card green"><div class="lbl">Total Received</div><div class="val">${inr(total)}</div><div class="sub">${list.length} receipts</div></div>
+      ${Object.keys(byMode).map(m=>`<div class="kpi-card blue"><div class="lbl">${esc(m)}</div><div class="val">${inr(byMode[m])}</div></div>`).join('')}
+    </div>
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Receipt No.</th><th>Customer</th><th>Invoice Ref</th><th>Amount</th><th>Mode</th><th>Date</th></tr></thead>
+      <tbody>${list.map(p=>{
+        const cust = getCustomer(p.customerId);
+        return `<tr><td class="mono">${p.id}</td><td>${esc(cust?cust.name:'-')}</td><td class="mono">${p.invoiceId}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${inr(p.amount)}</td><td><span class="badge-pp badge-blue">${esc(p.mode)}</span></td><td>${fmtDate(p.date)}</td></tr>`;
+      }).join('') || `<tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No payments recorded</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function downloadPaymentReport(){
+  const list = companyScoped(DB.paymentReceipts);
+  if(!list.length){ toast('No payments to export'); return; }
+  const rows = [['Receipt No.','Customer','Invoice Ref','Amount','Mode','Ref No.','Date']];
+  list.forEach(p=>{ const cust = getCustomer(p.customerId); rows.push([p.id, cust?cust.name:'', p.invoiceId, p.amount, p.mode, p.refNo, p.date]); });
+  downloadCSV(currentCompany().code+'_Payment_Report.csv', rows);
+  toast('Payment report downloaded');
+}
+document.addEventListener('click', function(ev){
+  const remTabBtn = ev.target.closest('[data-rem-tab]');
+  if(remTabBtn){ STATE.remTab = remTabBtn.dataset.remTab; renderMain(); return; }
+  const addReminderBtn = ev.target.closest('[data-add-reminder]');
+  if(addReminderBtn){
+    const type = addReminderBtn.dataset.addReminder, partyId = addReminderBtn.dataset.partyId, amount = addReminderBtn.dataset.amount;
+    openModal('Log Reminder', addReminderForm(type, partyId, amount), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitReminderBtn">Save Reminder</button>`);
+    document.getElementById('submitReminderBtn').onclick = submitAddReminder;
+    return;
+  }
+  const btnDownloadPR = ev.target.closest('#btnDownloadPaymentReport');
+  if(btnDownloadPR){ downloadPaymentReport(); return; }
+});
 
 /* ==========================================================================
    HRMS: EMPLOYEES / GEO-ATTENDANCE / SHIFT & OT / SALARY SLIPS
@@ -3402,6 +3525,7 @@ function renderMain(){
     ewaybill: renderEwayBill,
     payments: renderPayments,
     outstanding: renderOutstanding,
+    reminders: renderReminders,
     employees: renderEmployees,
     attendance: renderAttendance,
     shifts: renderShifts,
@@ -6038,7 +6162,7 @@ function seedDB(){
   ];
 
   return {
-    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes, components,
+    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes, components, reminders: [],
     saleOrders, purchaseOrders, STAGES, jobCards, plasticBatches, outsourcePOs,
     returns, debitNotes, scrapEntries, reworkEntries, assetCategories, assets,
     invoices, deliveryChallans, paymentReceipts, ewayBills,
@@ -6142,6 +6266,7 @@ function migrateDB(db){
   });
 
   db.components = db.components || [];
+  db.reminders = db.reminders || [];
 
   if(!db.tools){
     db.tools = [];

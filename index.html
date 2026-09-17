@@ -727,7 +727,8 @@ const NAV_MAP = {
     { section:'Overview', items:[ {id:'dashboard', label:'Dashboard', icon:'fa-gauge-high'} ] },
     { section:'Sales & Purchase', items:[
       {id:'saleorders', label:'Sale Orders', icon:'fa-file-signature'},
-      {id:'purchaseorders', label:'Purchase Orders', icon:'fa-cart-shopping'}
+      {id:'purchaseorders', label:'Purchase Orders', icon:'fa-cart-shopping'},
+      {id:'vendors', label:'Vendor Master', icon:'fa-truck-field'}
     ]},
     { section:'Production', items:[
       {id:'jobcards', label:'Job Cards', icon:'fa-diagram-project', onlyForge:true},
@@ -773,7 +774,7 @@ const NAV_MAP = {
   ],
   accounts: [
     { section:'Overview', items:[ {id:'dashboard', label:'Dashboard', icon:'fa-gauge-high'} ] },
-    { section:'Sales', items:[ {id:'saleorders', label:'Sale Orders', icon:'fa-file-signature'}, {id:'purchaseorders', label:'Purchase Orders', icon:'fa-cart-shopping'} ]},
+    { section:'Sales', items:[ {id:'saleorders', label:'Sale Orders', icon:'fa-file-signature'}, {id:'purchaseorders', label:'Purchase Orders', icon:'fa-cart-shopping'}, {id:'vendors', label:'Vendor Master', icon:'fa-truck-field'} ]},
     { section:'Accounts', items:[
       {id:'invoices', label:'Invoices', icon:'fa-file-invoice'},
       {id:'dc', label:'Delivery Challan', icon:'fa-truck-fast'},
@@ -856,6 +857,7 @@ function renderMain(){
     dashboard: renderDashboard,
     saleorders: renderSaleOrders,
     purchaseorders: renderPurchaseOrders,
+    vendors: renderVendors,
     jobcards: renderJobCards,
     plasticprod: renderPlasticProd,
     outsourcepo: renderOutsourcePO,
@@ -1067,23 +1069,25 @@ function renderPurchaseOrders(){
     </div>
     <div class="card-pp">
       <table class="pp-table">
-        <thead><tr><th>PO No.</th><th>Vendor</th><th>Item</th><th>Qty</th><th>Rate</th><th>Order Date</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>PO No.</th><th>Vendor</th><th>Item</th><th>Qty</th><th>Rate</th><th>Order Date</th><th>Expected Date</th><th>Status</th><th></th></tr></thead>
         <tbody>
         ${list.map(p=>{
           const v = getVendor(p.vendorId);
           const statusBadge = {received:'badge-green',partial:'badge-amber',sent:'badge-blue'}[p.status]||'badge-stone';
-          return `<tr>
+          const overdue = p.expectedDate && p.status!=='received' && p.expectedDate<todayISO();
+          return `<tr${overdue?' class="low-stock-row"':''}>
             <td class="mono">${p.id}</td>
             <td>${esc(v?v.name:'-')} ${p.isOutsource?'<span class="badge-pp badge-purple ms-1">OUTSOURCE</span>':''}</td>
             <td>${esc(p.item)}</td>
             <td class="mono">${p.qty} Kg</td>
             <td class="mono">${inr(p.rate)}</td>
             <td>${fmtDate(p.orderDate)}</td>
+            <td>${p.expectedDate?fmtDate(p.expectedDate):'-'}${overdue?' <span class="badge-pp badge-red">OVERDUE</span>':''}</td>
             <td><span class="badge-pp ${statusBadge}">${p.status.toUpperCase()}</span></td>
             <td>${p.status!=='received'?`<span class="icon-btn" data-receive-po="${p.id}" title="Mark Received"><i class="fa-solid fa-check"></i></span>`:''}
                 <span class="icon-btn" data-return-po="${p.id}" title="Raise Return"><i class="fa-solid fa-rotate-left"></i></span></td>
           </tr>`;
-        }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No purchase orders yet</div></td></tr>`}
+        }).join('') || `<tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No purchase orders yet</div></td></tr>`}
         </tbody>
       </table>
     </div>
@@ -1123,22 +1127,27 @@ function submitNewSO(){
   toast('Sale Order '+id+' created');
 }
 
-function newPurchaseOrderForm(){
+function newPurchaseOrderForm(preselectVendorId){
   const vends = companyScoped(DB.vendors);
   return `
     <div class="row g-3">
-      <div class="col-6"><label class="form-label">VENDOR</label>
-        <select class="form-select" id="poVendor">${vends.map(v=>`<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select>
+      <div class="col-6"><label class="form-label">VENDOR *</label>
+        <select class="form-select" id="poVendor" onchange="document.getElementById('poTerms').value = (getVendor(this.value)||{}).termsConditions || '';">${vends.map(v=>`<option value="${v.id}" ${preselectVendorId===v.id?'selected':''}>${esc(v.name)}</option>`).join('') || '<option value="">Add a vendor first</option>'}</select>
       </div>
-      <div class="col-6"><label class="form-label">ITEM / MATERIAL</label><input class="form-control" id="poItem" placeholder="e.g. Steel Round Bar 40mm"></div>
-      <div class="col-4"><label class="form-label">QTY (Kg)</label><input type="number" class="form-control" id="poQty" value="1000"></div>
-      <div class="col-4"><label class="form-label">RATE (₹/Kg)</label><input type="number" class="form-control" id="poRate" value="60"></div>
-      <div class="col-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="poOutsource"><label class="form-check-label" for="poOutsource" style="font-size:12px">Outsource Process PO</label></div></div>
+      <div class="col-6"><label class="form-label">ITEM / MATERIAL *</label><input class="form-control" id="poItem" placeholder="e.g. Steel Round Bar 40mm"></div>
+      <div class="col-4"><label class="form-label">QTY (Kg) *</label><input type="number" class="form-control" id="poQty" value="1000"></div>
+      <div class="col-4"><label class="form-label">RATE (₹/Kg) *</label><input type="number" class="form-control" id="poRate" value="60"></div>
+      <div class="col-4"><label class="form-label">ORDER DATE</label><input type="date" class="form-control" id="poOrderDate" value="${todayISO()}"></div>
+      <div class="col-6"><label class="form-label">EXPECTED DATE</label><input type="date" class="form-control" id="poExpectedDate" title="Expected delivery date from vendor"></div>
+      <div class="col-6"><label class="form-label">STATUS</label><select class="form-select" id="poStatus"><option value="sent" selected>Sent</option><option value="partial">Partial</option><option value="received">Received</option></select></div>
+      <div class="col-12"><label class="form-label">TERMS &amp; CONDITIONS</label><textarea class="form-control" id="poTerms" rows="2" placeholder="Payment/delivery terms for this order">${esc((getVendor(preselectVendorId)||{}).termsConditions||'')}</textarea></div>
     </div>
   `;
 }
 function submitNewPO(){
   const c = currentCompany();
+  if(!document.getElementById('poVendor').value){ toast('Please add a vendor first'); return; }
+  if(!document.getElementById('poItem').value.trim()){ toast('Item / Material is required'); return; }
   DB.counters.po++;
   const id = `PO-${c.code}-${500+DB.counters.po}`;
   DB.purchaseOrders.push({
@@ -1146,10 +1155,17 @@ function submitNewPO(){
     item:document.getElementById('poItem').value||'New Material',
     qty:Number(document.getElementById('poQty').value)||1,
     rate:Number(document.getElementById('poRate').value)||0,
-    orderDate: todayISO(), status:'sent', isOutsource:document.getElementById('poOutsource').checked
+    orderDate: document.getElementById('poOrderDate').value || todayISO(),
+    expectedDate: document.getElementById('poExpectedDate').value,
+    termsConditions: document.getElementById('poTerms').value,
+    status: document.getElementById('poStatus').value || 'sent'
   });
   saveDB(); closeModal(); STATE.view='purchaseorders'; renderShell();
   toast('Purchase Order '+id+' created');
+}
+function openNewPOModal(preselectVendorId){
+  openModal('New Purchase Order', newPurchaseOrderForm(preselectVendorId), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitPO">Create Purchase Order</button>`);
+  document.getElementById('submitPO').onclick = submitNewPO;
 }
 function receivePO(poId){
   const po = DB.purchaseOrders.find(p=>p.id===poId);
@@ -1160,6 +1176,106 @@ function receivePO(poId){
   saveDB(); renderShell();
   toast(po.id+' marked received, stock updated');
 }
+
+/* ==========================================================================
+   VENDOR MASTER
+   ========================================================================== */
+function poCountForVendor(vendorId){ return DB.purchaseOrders.filter(p=>p.vendorId===vendorId).length; }
+function renderVendors(){
+  const list = companyScoped(DB.vendors);
+  return `
+    <div class="page-head">
+      <div><h3>Vendor Master</h3><div class="desc">${esc(currentCompany().name)} &middot; raw material / process vendors</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnNewVendor"><i class="fa-solid fa-plus me-1"></i>New Vendor</button></div>
+    </div>
+    <div class="card-pp">
+      <table class="pp-table">
+        <thead><tr><th>Vendor Name</th><th>Phone</th><th>Material Supplied</th><th>GSTIN</th><th>Orders</th><th>Actions</th></tr></thead>
+        <tbody>
+        ${list.map(v=>`<tr>
+            <td>${esc(v.name)}</td>
+            <td class="mono">${esc(v.phone||'-')}</td>
+            <td>${esc(v.material||'-')}</td>
+            <td class="mono">${esc(v.gstin||'-')}</td>
+            <td class="mono">${poCountForVendor(v.id)}</td>
+            <td>
+              <span class="icon-btn" data-vendor-detail="${v.id}" title="View / Terms"><i class="fa-solid fa-eye"></i></span>
+              <span class="icon-btn" data-edit-vendor="${v.id}" title="Edit"><i class="fa-solid fa-pen"></i></span>
+              <span class="icon-btn" data-new-po-vendor="${v.id}" title="New Purchase Order"><i class="fa-solid fa-cart-plus"></i></span>
+            </td>
+          </tr>`).join('') || `<tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No vendors added yet</div></td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+function vendorForm(vendorId){
+  const v = vendorId ? getVendor(vendorId) : null;
+  return `
+    <input type="hidden" id="vendorId" value="${v?v.id:''}">
+    <div class="row g-3">
+      <div class="col-6"><label class="form-label">VENDOR NAME *</label><input class="form-control" id="vendorName" value="${esc(v?v.name:'')}" placeholder="e.g. SAIL Steel Distributors"></div>
+      <div class="col-6"><label class="form-label">PHONE *</label><input class="form-control" id="vendorPhone" value="${esc(v?v.phone:'')}" placeholder="10-digit mobile number"></div>
+      <div class="col-6"><label class="form-label">MATERIAL / SERVICE SUPPLIED</label><input class="form-control" id="vendorMaterial" value="${esc(v?v.material:'')}" placeholder="e.g. Steel Round Bars"></div>
+      <div class="col-6"><label class="form-label">GSTIN</label><input class="form-control mono" id="vendorGstin" value="${esc(v?v.gstin:'')}" placeholder="15-digit GSTIN"></div>
+      <div class="col-12"><label class="form-label">ADDRESS</label><input class="form-control" id="vendorAddress" value="${esc(v?v.address:'')}" placeholder="City / full address"></div>
+      <div class="col-12"><label class="form-label">TERMS &amp; CONDITIONS</label><textarea class="form-control" id="vendorTerms" rows="3" placeholder="Default payment/delivery terms for this vendor">${esc(v?v.termsConditions:'')}</textarea></div>
+    </div>
+  `;
+}
+function submitVendor(){
+  const c = currentCompany();
+  const id = document.getElementById('vendorId').value;
+  const name = document.getElementById('vendorName').value.trim();
+  const phone = document.getElementById('vendorPhone').value.trim();
+  if(!name){ toast('Vendor name is required'); return; }
+  if(!phone){ toast('Phone number is required'); return; }
+  const data = {
+    name, phone,
+    material: document.getElementById('vendorMaterial').value,
+    gstin: document.getElementById('vendorGstin').value,
+    address: document.getElementById('vendorAddress').value,
+    termsConditions: document.getElementById('vendorTerms').value
+  };
+  if(id){
+    Object.assign(getVendor(id), data);
+    toast('Vendor updated');
+  } else {
+    const newId = uid('V');
+    DB.vendors.push({ id:newId, companyId:c.id, ...data });
+    toast('Vendor '+name+' added');
+  }
+  saveDB(); closeModal(); STATE.view='vendors'; renderShell();
+}
+function vendorDetail(vendorId){
+  const v = getVendor(vendorId);
+  if(!v) return `<div class="empty-state">Vendor not found</div>`;
+  const pos = DB.purchaseOrders.filter(p=>p.vendorId===vendorId).sort((a,b)=>(b.orderDate||'').localeCompare(a.orderDate||''));
+  return `
+    <div class="row g-2 mb-3" style="font-size:12.8px">
+      <div class="col-6"><b>Phone:</b> ${esc(v.phone||'-')}</div>
+      <div class="col-6"><b>GSTIN:</b> ${esc(v.gstin||'-')}</div>
+      <div class="col-6"><b>Material Supplied:</b> ${esc(v.material||'-')}</div>
+      <div class="col-6"><b>Address:</b> ${esc(v.address||'-')}</div>
+      ${v.termsConditions?`<div class="col-12"><b>Terms &amp; Conditions:</b> ${esc(v.termsConditions)}</div>`:''}
+    </div>
+    <div class="card-pp mb-0">
+      <h6><i class="fa-solid fa-cart-shopping"></i> Purchase Orders (${pos.length})</h6>
+      ${pos.length ? `<table class="pp-table"><thead><tr><th>PO No.</th><th>Item</th><th>Qty</th><th>Order Date</th><th>Expected</th><th>Status</th></tr></thead><tbody>
+        ${pos.map(p=>`<tr><td class="mono">${p.id}</td><td>${esc(p.item)}</td><td class="mono">${p.qty} Kg</td><td>${fmtDate(p.orderDate)}</td><td>${p.expectedDate?fmtDate(p.expectedDate):'-'}</td>
+          <td><span class="badge-pp ${p.status==='received'?'badge-green':p.status==='partial'?'badge-amber':'badge-blue'}">${p.status.toUpperCase()}</span></td></tr>`).join('')}
+      </tbody></table>` : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No purchase orders raised for this vendor yet</div>`}
+    </div>
+  `;
+}
+document.addEventListener('click', function(ev){
+  const btnNewVendor = ev.target.closest('#btnNewVendor');
+  if(btnNewVendor){ openModal('New Vendor', vendorForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitVendorBtn">Save Vendor</button>`); document.getElementById('submitVendorBtn').onclick = submitVendor; return; }
+  const editVendorBtn = ev.target.closest('[data-edit-vendor]');
+  if(editVendorBtn){ const vid=editVendorBtn.dataset.editVendor; openModal('Edit Vendor', vendorForm(vid), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitVendorBtn">Save Vendor</button>`); document.getElementById('submitVendorBtn').onclick = submitVendor; return; }
+  const vendorDetailBtn = ev.target.closest('[data-vendor-detail]');
+  if(vendorDetailBtn){ const vid=vendorDetailBtn.dataset.vendorDetail; openModal('Vendor — '+esc(getVendor(vid).name), vendorDetail(vid), `<button class="btn-soft" data-bs-dismiss="modal">Close</button>`, 'modal-lg'); return; }
+});
 
 function toast(msg){
   let t = document.getElementById('ppToast');
@@ -2267,7 +2383,9 @@ document.addEventListener('click', function(ev){
 
   // Purchase Orders
   const btnNewPO = ev.target.closest('#btnNewPO');
-  if(btnNewPO){ openModal('New Purchase Order', newPurchaseOrderForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitPO">Create Purchase Order</button>`); document.getElementById('submitPO').onclick = submitNewPO; return; }
+  if(btnNewPO){ openNewPOModal(); return; }
+  const newPOForVendorBtn = ev.target.closest('[data-new-po-vendor]');
+  if(newPOForVendorBtn){ openNewPOModal(newPOForVendorBtn.dataset.newPoVendor); return; }
   const receivePOBtn = ev.target.closest('[data-receive-po]');
   if(receivePOBtn){ receivePO(receivePOBtn.dataset.receivePo); return; }
   const returnPOBtn = ev.target.closest('[data-return-po]');
@@ -2439,6 +2557,7 @@ function renderMain(){
     customers: renderCustomers,
     saleorders: renderSaleOrders,
     purchaseorders: renderPurchaseOrders,
+    vendors: renderVendors,
     jobcards: renderJobCards,
     plasticprod: renderPlasticProd,
     outsourcepo: renderOutsourcePO,
@@ -2629,10 +2748,11 @@ function newSaleOrderForm(){
       <div class="col-4"><label class="form-label">ORDER DATE</label><input type="date" class="form-control" id="soOrderDate" value="${todayISO()}"></div>
       <div class="col-4"><label class="form-label">DELIVERY DUE DATE</label><input type="date" class="form-control" id="soDueDate" value="${todayISO()}"></div>
       <div class="col-4"><label class="form-label">PRIORITY</label><select class="form-select" id="soPriority"><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option></select></div>
-      <div class="col-6"><label class="form-label">PAYMENT TERMS</label>
+      <div class="col-4"><label class="form-label">REMINDER DATE</label><input type="date" class="form-control" id="soReminderDate" title="Follow-up reminder date for this order"></div>
+      <div class="col-4"><label class="form-label">PAYMENT TERMS</label>
         <select class="form-select" id="soPaymentTerms"><option>Advance</option><option selected>Net 30</option><option>Net 45</option><option>Net 60</option><option>Against Delivery</option></select>
       </div>
-      <div class="col-6"><label class="form-label">DELIVERY TERMS</label><input class="form-control" id="soDeliveryTerms" placeholder="e.g. Ex-works / FOR destination"></div>
+      <div class="col-4"><label class="form-label">DELIVERY TERMS</label><input class="form-control" id="soDeliveryTerms" placeholder="e.g. Ex-works / FOR destination"></div>
       <div class="col-12"><label class="form-label">SPECIAL INSTRUCTIONS</label><textarea class="form-control" id="soInstructions" rows="2" placeholder="Any special packing / QC / delivery instructions"></textarea></div>
     </div>
   `;
@@ -2655,6 +2775,7 @@ function submitNewSO(){
     advanceReceived:Number(document.getElementById('soAdvance').value)||0,
     orderDate: document.getElementById('soOrderDate').value,
     dueDate:document.getElementById('soDueDate').value,
+    reminderDate:document.getElementById('soReminderDate').value,
     priority:document.getElementById('soPriority').value,
     paymentTerms:document.getElementById('soPaymentTerms').value,
     deliveryTerms:document.getElementById('soDeliveryTerms').value,
@@ -2716,6 +2837,7 @@ function soDetail(soId){
         <div class="col-4"><b>Payment Terms:</b> ${esc(s.paymentTerms||'-')}</div>
         <div class="col-4"><b>Delivery Terms:</b> ${esc(s.deliveryTerms||'-')}</div>
         <div class="col-4"><b>Advance Received:</b> ${inr(s.advanceReceived||0)}</div>
+        <div class="col-4"><b>Reminder Date:</b> ${s.reminderDate?fmtDate(s.reminderDate):'-'} ${s.reminderDate && s.reminderDate<=todayISO() && s.status!=='completed' ? '<span class="badge-pp badge-red ms-1">DUE</span>' : ''}</div>
         ${s.instructions?`<div class="col-12"><b>Special Instructions:</b> ${esc(s.instructions)}</div>`:''}
       </div>
     </div>
@@ -3359,11 +3481,12 @@ function renderSaleOrders(){
     </div>
     <div class="card-pp">
       <table class="pp-table">
-        <thead><tr><th>SO No.</th><th>Customer</th><th>Item</th><th>Qty</th><th>Rate</th><th>Order Date</th><th>Due Date</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>SO No.</th><th>Customer</th><th>Item</th><th>Qty</th><th>Rate</th><th>Order Date</th><th>Due Date</th><th>Reminder</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>
         ${list.map(s=>{
           const cust = getCustomer(s.customerId);
-          return `<tr>
+          const reminderDue = s.reminderDate && s.reminderDate<=todayISO() && s.status!=='completed';
+          return `<tr${reminderDue?' class="low-stock-row"':''}>
             <td class="mono">${s.id}</td>
             <td>${esc(cust?cust.name:'-')}</td>
             <td>${esc(s.item)}</td>
@@ -3371,13 +3494,14 @@ function renderSaleOrders(){
             <td class="mono">${inr(s.rate)}</td>
             <td>${fmtDate(s.orderDate)}</td>
             <td>${fmtDate(s.dueDate)}</td>
+            <td>${s.reminderDate?fmtDate(s.reminderDate):'-'}${reminderDue?' <span class="badge-pp badge-red">DUE</span>':''}</td>
             <td><span class="badge-pp ${s.status==='in-progress'?'badge-amber':'badge-green'}">${s.status.toUpperCase()}</span></td>
             <td>
               <span class="icon-btn" data-view-so="${s.id}" title="View / 360°"><i class="fa-solid fa-eye"></i></span>
               <span class="icon-btn" data-download-so="${s.id}" title="Download PDF"><i class="fa-solid fa-download"></i></span>
             </td>
           </tr>`;
-        }).join('') || `<tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No sale orders yet</div></td></tr>`}
+        }).join('') || `<tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No sale orders yet</div></td></tr>`}
         </tbody>
       </table>
     </div>
@@ -3430,6 +3554,7 @@ function soDetail(soId){
         <div class="col-4"><b>Payment Terms:</b> ${esc(s.paymentTerms||'-')}</div>
         <div class="col-4"><b>Delivery Terms:</b> ${esc(s.deliveryTerms||'-')}</div>
         <div class="col-4"><b>Advance Received:</b> ${inr(s.advanceReceived||0)}</div>
+        <div class="col-4"><b>Reminder Date:</b> ${s.reminderDate?fmtDate(s.reminderDate):'-'} ${s.reminderDate && s.reminderDate<=todayISO() && s.status!=='completed' ? '<span class="badge-pp badge-red ms-1">DUE</span>' : ''}</div>
         ${s.instructions?`<div class="col-12"><b>Special Instructions:</b> ${esc(s.instructions)}</div>`:''}
       </div>
     </div>

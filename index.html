@@ -759,7 +759,9 @@ const NAV_MAP = {
       {id:'payments', label:'Payment Receipts', icon:'fa-money-check-dollar'},
       {id:'outstanding', label:'Outstanding', icon:'fa-scale-unbalanced'},
       {id:'reminders', label:'Payment & Purchase Reminders', icon:'fa-bell'},
-      {id:'ledger', label:'Accounts Ledger', icon:'fa-book'}
+      {id:'ledger', label:'Accounts Ledger', icon:'fa-book'},
+      {id:'expenses', label:'Expenses', icon:'fa-receipt'},
+      {id:'statementsummary', label:'Statement Summary', icon:'fa-file-lines'}
     ]},
     { section:'HRMS', items:[
       {id:'employees', label:'Employees', icon:'fa-id-badge'},
@@ -804,6 +806,8 @@ const NAV_MAP = {
       {id:'outstanding', label:'Outstanding', icon:'fa-scale-unbalanced'},
       {id:'reminders', label:'Payment & Purchase Reminders', icon:'fa-bell'},
       {id:'ledger', label:'Accounts Ledger', icon:'fa-book'},
+      {id:'expenses', label:'Expenses', icon:'fa-receipt'},
+      {id:'statementsummary', label:'Statement Summary', icon:'fa-file-lines'},
       {id:'returns', label:'Returns / Debit Note', icon:'fa-rotate-left'}
     ]}
   ],
@@ -904,6 +908,8 @@ function renderMain(){
     outstanding: renderOutstanding,
     reminders: renderReminders,
     ledger: renderLedgerModule,
+    expenses: renderExpenses,
+    statementsummary: renderStatementSummary,
     employees: renderEmployees,
     attendance: renderAttendance,
     shifts: renderShifts,
@@ -1251,7 +1257,8 @@ function vendorForm(vendorId){
       <div class="col-6"><label class="form-label">PHONE *</label><input class="form-control" id="vendorPhone" value="${esc(v?v.phone:'')}" placeholder="10-digit mobile number"></div>
       <div class="col-6"><label class="form-label">MATERIAL / SERVICE SUPPLIED</label><input class="form-control" id="vendorMaterial" value="${esc(v?v.material:'')}" placeholder="e.g. Steel Round Bars"></div>
       <div class="col-6"><label class="form-label">GSTIN</label><input class="form-control mono" id="vendorGstin" value="${esc(v?v.gstin:'')}" placeholder="15-digit GSTIN"></div>
-      <div class="col-12"><label class="form-label">ADDRESS</label><input class="form-control" id="vendorAddress" value="${esc(v?v.address:'')}" placeholder="City / full address"></div>
+      <div class="col-6"><label class="form-label">OPENING BALANCE (₹)</label><input type="number" class="form-control" id="vendorOpeningBalance" value="${v&&v.openingBalance?v.openingBalance:0}" title="Amount already owed to this vendor before using this system"></div>
+      <div class="col-6"><label class="form-label">ADDRESS</label><input class="form-control" id="vendorAddress" value="${esc(v?v.address:'')}" placeholder="City / full address"></div>
       <div class="col-12"><label class="form-label">TERMS &amp; CONDITIONS</label><textarea class="form-control" id="vendorTerms" rows="3" placeholder="Default payment/delivery terms for this vendor">${esc(v?v.termsConditions:'')}</textarea></div>
     </div>
   `;
@@ -1267,6 +1274,7 @@ function submitVendor(){
     name, phone,
     material: document.getElementById('vendorMaterial').value,
     gstin: document.getElementById('vendorGstin').value,
+    openingBalance: Number(document.getElementById('vendorOpeningBalance').value)||0,
     address: document.getElementById('vendorAddress').value,
     termsConditions: document.getElementById('vendorTerms').value
   };
@@ -3235,15 +3243,69 @@ function renderLedgerModule(){
     <div class="page-head">
       <div><h3>Accounts Ledger</h3><div class="desc">${esc(currentCompany().name)} &middot; Journal Entries, Ledger, Trial Balance &amp; Profit &amp; Loss</div></div>
       ${STATE.acctTab==='journal'?`<div class="page-head-right"><button class="btn btn-pp" id="btnNewJournalEntry"><i class="fa-solid fa-plus me-1"></i>New Journal Entry</button></div>`:''}
+      ${STATE.acctTab==='accounts'?`<div class="page-head-right"><button class="btn btn-pp" id="btnNewAccountHead"><i class="fa-solid fa-plus me-1"></i>New Account</button></div>`:''}
     </div>
     <div class="tab-pp">
       <div class="t ${STATE.acctTab==='journal'?'active':''}" data-acct-tab="journal">Journal Entries</div>
       <div class="t ${STATE.acctTab==='ledger'?'active':''}" data-acct-tab="ledger">Ledger</div>
       <div class="t ${STATE.acctTab==='trialbalance'?'active':''}" data-acct-tab="trialbalance">Trial Balance</div>
       <div class="t ${STATE.acctTab==='pnl'?'active':''}" data-acct-tab="pnl">Profit &amp; Loss</div>
+      <div class="t ${STATE.acctTab==='accounts'?'active':''}" data-acct-tab="accounts">Accounts &amp; Opening Balance</div>
     </div>
-    ${STATE.acctTab==='journal' ? renderJournalEntries() : STATE.acctTab==='ledger' ? renderLedgerView() : STATE.acctTab==='trialbalance' ? renderTrialBalance() : renderProfitLoss()}
+    ${STATE.acctTab==='journal' ? renderJournalEntries() : STATE.acctTab==='ledger' ? renderLedgerView() : STATE.acctTab==='trialbalance' ? renderTrialBalance() : STATE.acctTab==='pnl' ? renderProfitLoss() : renderAccountsTab()}
   `;
+}
+function accountOpeningSigned(h){ return h.openingBalanceType==='credit' ? -(h.openingBalance||0) : (h.openingBalance||0); }
+function renderAccountsTab(){
+  const heads = accountHeadsFor();
+  return `
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Account</th><th>Type</th><th>Opening Balance</th><th></th></tr></thead>
+      <tbody>${heads.map(h=>`<tr>
+        <td>${esc(h.name)}</td><td style="text-transform:capitalize">${h.type}</td>
+        <td class="mono">${h.openingBalance?inr(h.openingBalance)+' '+(h.openingBalanceType==='credit'?'Cr':'Dr'):'-'}</td>
+        <td><span class="icon-btn" data-edit-opening-balance="${h.id}" title="Set Opening Balance"><i class="fa-solid fa-pen"></i></span></td>
+      </tr>`).join('') || `<tr><td colspan="4"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No account heads yet</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function accountHeadForm(){
+  return `
+    <div class="row g-3">
+      <div class="col-8"><label class="form-label">ACCOUNT NAME *</label><input class="form-control" id="ahName" placeholder="e.g. Rent Expense"></div>
+      <div class="col-4"><label class="form-label">TYPE *</label><select class="form-select" id="ahType">
+        <option value="asset">Asset</option><option value="liability">Liability</option><option value="income">Income</option><option value="expense" selected>Expense</option>
+      </select></div>
+    </div>
+  `;
+}
+function submitAccountHead(){
+  const c = currentCompany();
+  DB.accountHeads = DB.accountHeads||[];
+  const name = document.getElementById('ahName').value.trim();
+  if(!name){ toast('Account name is required'); return; }
+  const type = document.getElementById('ahType').value;
+  DB.accountHeads.push({ id:uid('AH'), companyId:c.id, name, type, openingBalance:0, openingBalanceType: type==='income'||type==='liability' ? 'credit' : 'debit' });
+  saveDB(); closeModal(); STATE.view='ledger'; renderShell();
+  toast('Account "'+name+'" added');
+}
+function openingBalanceForm(accountId){
+  const h = getAccountHead(accountId);
+  return `
+    <div class="row g-3">
+      <input type="hidden" id="obAccountId" value="${h.id}">
+      <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)">Account: <b style="color:var(--pp-stone-800)">${esc(h.name)}</b></div>
+      <div class="col-6"><label class="form-label">OPENING BALANCE (₹)</label><input type="number" class="form-control" id="obAmount" value="${h.openingBalance||0}"></div>
+      <div class="col-6"><label class="form-label">TYPE</label><select class="form-select" id="obType"><option value="debit" ${h.openingBalanceType==='debit'?'selected':''}>Debit</option><option value="credit" ${h.openingBalanceType==='credit'?'selected':''}>Credit</option></select></div>
+    </div>
+  `;
+}
+function submitOpeningBalance(){
+  const h = getAccountHead(document.getElementById('obAccountId').value);
+  h.openingBalance = Number(document.getElementById('obAmount').value)||0;
+  h.openingBalanceType = document.getElementById('obType').value;
+  saveDB(); closeModal(); renderShell();
+  toast('Opening balance updated for '+h.name);
 }
 function renderJournalEntries(){
   const list = journalEntriesFor().slice().sort((a,b)=>b.date.localeCompare(a.date));
@@ -3288,8 +3350,9 @@ function submitJournalEntry(){
 function renderLedgerView(){
   const heads = accountHeadsFor();
   STATE.ledgerAccountId = STATE.ledgerAccountId || (heads[0]?heads[0].id:'');
+  const acc = getAccountHead(STATE.ledgerAccountId);
   const entries = journalEntriesFor().filter(j=>j.accountId===STATE.ledgerAccountId).sort((a,b)=>a.date.localeCompare(b.date));
-  let running = 0;
+  let running = acc ? accountOpeningSigned(acc) : 0;
   const rows = entries.map(j=>{ running += j.drCr==='debit'?j.amount:-j.amount; return {...j, running}; });
   return `
     <div class="row g-3 mb-2"><div class="col-4"><label class="form-label">SELECT ACCOUNT</label>
@@ -3297,9 +3360,12 @@ function renderLedgerView(){
     </div></div>
     <div class="card-pp"><table class="pp-table">
       <thead><tr><th>Date</th><th>Narration</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
-      <tbody>${rows.map(j=>`<tr><td>${fmtDate(j.date)}</td><td>${esc(j.narration||'-')}</td>
+      <tbody>
+        ${acc ? `<tr style="background:var(--pp-stone-50)"><td colspan="4" style="font-weight:700">Opening Balance</td><td class="mono" style="font-weight:700">${inr(acc.openingBalance||0)} ${acc.openingBalanceType==='credit'?'Cr':'Dr'}</td></tr>` : ''}
+        ${rows.map(j=>`<tr><td>${fmtDate(j.date)}</td><td>${esc(j.narration||'-')}</td>
         <td class="mono">${j.drCr==='debit'?inr(j.amount):'-'}</td><td class="mono">${j.drCr==='credit'?inr(j.amount):'-'}</td>
-        <td class="mono" style="font-weight:700">${inr(Math.abs(j.running))} ${j.running>=0?'Dr':'Cr'}</td></tr>`).join('') || `<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No entries for this account yet</div></td></tr>`}</tbody>
+        <td class="mono" style="font-weight:700">${inr(Math.abs(j.running))} ${j.running>=0?'Dr':'Cr'}</td></tr>`).join('') || (acc?'':`<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No entries for this account yet</div></td></tr>`)}
+      </tbody>
     </table></div>
   `;
 }
@@ -3308,8 +3374,9 @@ function renderTrialBalance(){
   const entries = journalEntriesFor();
   let totalDr = 0, totalCr = 0;
   const rows = heads.map(h=>{
-    const dr = entries.filter(j=>j.accountId===h.id && j.drCr==='debit').reduce((s,j)=>s+j.amount,0);
-    const cr = entries.filter(j=>j.accountId===h.id && j.drCr==='credit').reduce((s,j)=>s+j.amount,0);
+    let dr = entries.filter(j=>j.accountId===h.id && j.drCr==='debit').reduce((s,j)=>s+j.amount,0);
+    let cr = entries.filter(j=>j.accountId===h.id && j.drCr==='credit').reduce((s,j)=>s+j.amount,0);
+    if(h.openingBalanceType==='credit') cr += (h.openingBalance||0); else dr += (h.openingBalance||0);
     totalDr += dr; totalCr += cr;
     return { name:h.name, type:h.type, dr, cr };
   }).filter(r=>r.dr||r.cr);
@@ -3319,7 +3386,7 @@ function renderTrialBalance(){
       <tbody>${rows.map(r=>`<tr><td>${esc(r.name)}</td><td style="text-transform:capitalize">${r.type}</td><td class="mono">${r.dr?inr(r.dr):'-'}</td><td class="mono">${r.cr?inr(r.cr):'-'}</td></tr>`).join('') || `<tr><td colspan="4"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No journal entries posted yet</div></td></tr>`}</tbody>
       ${rows.length?`<tfoot><tr style="font-weight:800;border-top:2px solid var(--pp-stone-300)"><td colspan="2">TOTAL</td><td class="mono">${inr(totalDr)}</td><td class="mono">${inr(totalCr)}</td></tr></tfoot>`:''}
     </table></div>
-    ${rows.length && totalDr!==totalCr ? `<div class="empty-state" style="color:var(--pp-red)"><i class="fa-solid fa-triangle-exclamation"></i>Debit and Credit totals do not match — review journal entries</div>` : ''}
+    ${rows.length && totalDr!==totalCr ? `<div class="empty-state" style="color:var(--pp-red)"><i class="fa-solid fa-triangle-exclamation"></i>Debit and Credit totals do not match — review journal entries and opening balances</div>` : ''}
   `;
 }
 function renderProfitLoss(){
@@ -3356,9 +3423,165 @@ document.addEventListener('click', function(ev){
   if(acctTabBtn){ STATE.acctTab = acctTabBtn.dataset.acctTab; renderMain(); return; }
   const btnNewJE = ev.target.closest('#btnNewJournalEntry');
   if(btnNewJE){ openModal('New Journal Entry', journalEntryForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitJEBtn">Post Entry</button>`); document.getElementById('submitJEBtn').onclick = submitJournalEntry; return; }
+  const btnNewAH = ev.target.closest('#btnNewAccountHead');
+  if(btnNewAH){ openModal('New Account', accountHeadForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitAHBtn">Save Account</button>`); document.getElementById('submitAHBtn').onclick = submitAccountHead; return; }
+  const editOB = ev.target.closest('[data-edit-opening-balance]');
+  if(editOB){ const aid=editOB.dataset.editOpeningBalance; openModal('Set Opening Balance', openingBalanceForm(aid), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitOBBtn">Save</button>`); document.getElementById('submitOBBtn').onclick = submitOpeningBalance; return; }
 });
 document.addEventListener('change', function(ev){
   if(ev.target.id === 'ledgerAccountSelect'){ STATE.ledgerAccountId = ev.target.value; renderMain(); return; }
+});
+
+/* ==========================================================================
+   EXPENSE MODULE — date-wise expense entry, categorised against the
+   Accounts Ledger's expense account heads, auto-posted as journal entries
+   ========================================================================== */
+function expensesFor(){ return companyScoped(DB.expenses||[]); }
+function renderExpenses(){
+  const list = expensesFor().slice().sort((a,b)=>b.date.localeCompare(a.date));
+  const total = list.reduce((s,e)=>s+e.amount,0);
+  return `
+    <div class="page-head">
+      <div><h3>Expenses</h3><div class="desc">${esc(currentCompany().name)} &middot; daily expense entries by category</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnNewExpense"><i class="fa-solid fa-plus me-1"></i>Add Expense</button></div>
+    </div>
+    <div class="kpi-row"><div class="kpi-card red"><div class="lbl">Total Expenses</div><div class="val">${inr(total)}</div><div class="sub">${list.length} entries</div></div></div>
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Date</th><th>Category</th><th>Amount</th><th>Paid From</th><th>Narration</th></tr></thead>
+      <tbody>${list.map(e=>{
+        const cat = getAccountHead(e.categoryAccountId);
+        const paidFrom = getAccountHead(e.paidFromAccountId);
+        return `<tr><td>${fmtDate(e.date)}</td><td>${esc(cat?cat.name:'-')}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${inr(e.amount)}</td><td>${esc(paidFrom?paidFrom.name:'-')}</td><td>${esc(e.narration||'-')}</td></tr>`;
+      }).join('') || `<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No expenses recorded yet</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function expenseForm(){
+  const heads = accountHeadsFor();
+  const categories = heads.filter(h=>h.type==='expense');
+  const paidFromOpts = heads.filter(h=>h.type==='asset');
+  return `
+    <div class="row g-3">
+      <div class="col-6"><label class="form-label">DATE *</label><input type="date" class="form-control" id="expDate" value="${todayISO()}"></div>
+      <div class="col-6"><label class="form-label">CATEGORY *</label><select class="form-select" id="expCategory">${categories.map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('') || '<option value="">Add an expense account first</option>'}</select></div>
+      <div class="col-6"><label class="form-label">AMOUNT (₹) *</label><input type="number" class="form-control" id="expAmount" value="500"></div>
+      <div class="col-6"><label class="form-label">PAID FROM *</label><select class="form-select" id="expPaidFrom">${paidFromOpts.map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('') || '<option value="">Add Cash/Bank account first</option>'}</select></div>
+      <div class="col-12"><label class="form-label">NARRATION</label><input class="form-control" id="expNarration" placeholder="e.g. Diesel for delivery vehicle"></div>
+    </div>
+  `;
+}
+function submitExpense(){
+  const c = currentCompany();
+  DB.expenses = DB.expenses||[];
+  DB.journalEntries = DB.journalEntries||[];
+  const categoryAccountId = document.getElementById('expCategory').value;
+  const paidFromAccountId = document.getElementById('expPaidFrom').value;
+  const amount = Number(document.getElementById('expAmount').value)||0;
+  if(!categoryAccountId || !paidFromAccountId){ toast('Add both an expense category and a Cash/Bank account first'); return; }
+  if(amount<=0){ toast('Amount must be greater than zero'); return; }
+  const date = document.getElementById('expDate').value||todayISO();
+  const narration = document.getElementById('expNarration').value;
+  const id = uid('EXP');
+  DB.expenses.push({ id, companyId:c.id, date, categoryAccountId, amount, paidFromAccountId, narration });
+  DB.journalEntries.push({ id:uid('JE'), companyId:c.id, date, accountId:categoryAccountId, drCr:'debit', amount, narration, refType:'expense', refId:id });
+  DB.journalEntries.push({ id:uid('JE'), companyId:c.id, date, accountId:paidFromAccountId, drCr:'credit', amount, narration, refType:'expense', refId:id });
+  saveDB(); closeModal(); STATE.view='expenses'; renderShell();
+  toast('Expense recorded');
+}
+document.addEventListener('click', function(ev){
+  const btnNewExpense = ev.target.closest('#btnNewExpense');
+  if(btnNewExpense){ openModal('Add Expense', expenseForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitExpenseBtn">Save Expense</button>`); document.getElementById('submitExpenseBtn').onclick = submitExpense; return; }
+});
+
+/* ==========================================================================
+   STATEMENT SUMMARY — Opening Balance, transactions and Closing Balance
+   for an Account, Customer or Vendor, filterable by date range
+   ========================================================================== */
+function statementTransactions(type, entityId, dateFrom, dateTo){
+  if(type==='account'){
+    const acc = getAccountHead(entityId);
+    if(!acc) return { opening:0, rows:[], closing:0 };
+    const all = journalEntriesFor().filter(j=>j.accountId===entityId).sort((a,b)=>a.date.localeCompare(b.date));
+    let opening = accountOpeningSigned(acc);
+    all.filter(j=>j.date<dateFrom).forEach(j=>{ opening += j.drCr==='debit'?j.amount:-j.amount; });
+    const inRange = all.filter(j=>j.date>=dateFrom && j.date<=dateTo);
+    let running = opening;
+    const rows = inRange.map(j=>{ running += j.drCr==='debit'?j.amount:-j.amount; return { date:j.date, desc:j.narration||acc.name, debit:j.drCr==='debit'?j.amount:0, credit:j.drCr==='credit'?j.amount:0, balance:running }; });
+    return { opening, rows, closing: rows.length?rows[rows.length-1].balance:opening };
+  }
+  if(type==='customer'){
+    const cust = getCustomer(entityId);
+    if(!cust) return { opening:0, rows:[], closing:0 };
+    const invs = DB.invoices.filter(i=>i.customerId===entityId).map(i=>({ date:i.date, desc:'Invoice '+(i.billNo||i.id), debit:i.amount+i.gst, credit:0 }));
+    const pays = DB.paymentReceipts.filter(p=>p.customerId===entityId).map(p=>({ date:p.date, desc:'Payment Receipt '+p.id, debit:0, credit:p.amount }));
+    const all = [...invs, ...pays].sort((a,b)=>a.date.localeCompare(b.date));
+    let opening = cust.openingBalance||0;
+    all.filter(t=>t.date<dateFrom).forEach(t=>{ opening += t.debit - t.credit; });
+    const inRange = all.filter(t=>t.date>=dateFrom && t.date<=dateTo);
+    let running = opening;
+    const rows = inRange.map(t=>{ running += t.debit - t.credit; return {...t, balance:running}; });
+    return { opening, rows, closing: rows.length?rows[rows.length-1].balance:opening };
+  }
+  if(type==='vendor'){
+    const vend = getVendor(entityId);
+    if(!vend) return { opening:0, rows:[], closing:0 };
+    const all = DB.purchaseOrders.filter(p=>p.vendorId===entityId).map(p=>({ date:p.orderDate, desc:'Purchase Order '+p.id, debit:0, credit:p.qty*p.rate }));
+    all.sort((a,b)=>a.date.localeCompare(b.date));
+    let opening = vend.openingBalance||0;
+    all.filter(t=>t.date<dateFrom).forEach(t=>{ opening += t.debit - t.credit; });
+    const inRange = all.filter(t=>t.date>=dateFrom && t.date<=dateTo);
+    let running = opening;
+    const rows = inRange.map(t=>{ running += t.debit - t.credit; return {...t, balance:running}; });
+    return { opening, rows, closing: rows.length?rows[rows.length-1].balance:opening };
+  }
+  return { opening:0, rows:[], closing:0 };
+}
+function renderStatementSummary(){
+  STATE.stmtType = STATE.stmtType || 'account';
+  const options = STATE.stmtType==='account' ? accountHeadsFor() : STATE.stmtType==='customer' ? companyScoped(DB.customers) : companyScoped(DB.vendors);
+  STATE.stmtEntityId = (STATE.stmtEntityId && options.some(o=>o.id===STATE.stmtEntityId)) ? STATE.stmtEntityId : (options[0]?options[0].id:'');
+  STATE.stmtFrom = STATE.stmtFrom || '2026-01-01';
+  STATE.stmtTo = STATE.stmtTo || todayISO();
+  const result = STATE.stmtEntityId ? statementTransactions(STATE.stmtType, STATE.stmtEntityId, STATE.stmtFrom, STATE.stmtTo) : { opening:0, rows:[], closing:0 };
+  const entity = options.find(o=>o.id===STATE.stmtEntityId);
+  const balLabel = (n)=> inr(Math.abs(n)) + ' ' + (n>=0?'Dr':'Cr');
+  return `
+    <div class="page-head"><div><h3>Statement Summary</h3><div class="desc">${esc(currentCompany().name)} &middot; Opening Balance, transactions and Closing Balance from actual recorded data</div></div></div>
+    <div class="card-pp">
+      <div class="row g-3">
+        <div class="col-3"><label class="form-label">STATEMENT FOR</label>
+          <select class="form-select" id="stmtTypeSelect"><option value="account" ${STATE.stmtType==='account'?'selected':''}>Account</option><option value="customer" ${STATE.stmtType==='customer'?'selected':''}>Customer</option><option value="vendor" ${STATE.stmtType==='vendor'?'selected':''}>Vendor</option></select>
+        </div>
+        <div class="col-3"><label class="form-label">${STATE.stmtType==='account'?'ACCOUNT':STATE.stmtType==='customer'?'CUSTOMER':'VENDOR'}</label>
+          <select class="form-select" id="stmtEntitySelect">${options.map(o=>`<option value="${o.id}" ${o.id===STATE.stmtEntityId?'selected':''}>${esc(o.name)}</option>`).join('') || '<option value="">None available</option>'}</select>
+        </div>
+        <div class="col-3"><label class="form-label">FROM</label><input type="date" class="form-control" id="stmtFrom" value="${STATE.stmtFrom}"></div>
+        <div class="col-3"><label class="form-label">TO</label><input type="date" class="form-control" id="stmtTo" value="${STATE.stmtTo}"></div>
+      </div>
+    </div>
+    <div class="kpi-row">
+      <div class="kpi-card blue"><div class="lbl">Opening Balance</div><div class="val">${balLabel(result.opening)}</div><div class="sub">as of ${fmtDate(STATE.stmtFrom)}</div></div>
+      <div class="kpi-card amber"><div class="lbl">Total Debit</div><div class="val">${inr(result.rows.reduce((s,r)=>s+(r.debit||0),0))}</div></div>
+      <div class="kpi-card green"><div class="lbl">Total Credit</div><div class="val">${inr(result.rows.reduce((s,r)=>s+(r.credit||0),0))}</div></div>
+      <div class="kpi-card ${result.closing>=0?'blue':'red'}"><div class="lbl">Closing Balance</div><div class="val">${balLabel(result.closing)}</div><div class="sub">as of ${fmtDate(STATE.stmtTo)}</div></div>
+    </div>
+    <div class="card-pp">
+      <h6><i class="fa-solid fa-file-invoice-dollar"></i> Transactions${entity?' — '+esc(entity.name):''}</h6>
+      <table class="pp-table">
+        <thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+        <tbody>
+          <tr style="background:var(--pp-stone-50)"><td colspan="4" style="font-weight:700">Opening Balance</td><td class="mono" style="font-weight:700">${balLabel(result.opening)}</td></tr>
+          ${result.rows.map(r=>`<tr><td>${fmtDate(r.date)}</td><td>${esc(r.desc||'-')}</td><td class="mono">${r.debit?inr(r.debit):'-'}</td><td class="mono">${r.credit?inr(r.credit):'-'}</td><td class="mono" style="font-weight:700">${balLabel(r.balance)}</td></tr>`).join('') || `<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No transactions in this date range</div></td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+document.addEventListener('change', function(ev){
+  if(ev.target.id==='stmtTypeSelect'){ STATE.stmtType = ev.target.value; STATE.stmtEntityId=null; renderMain(); return; }
+  if(ev.target.id==='stmtEntitySelect'){ STATE.stmtEntityId = ev.target.value; renderMain(); return; }
+  if(ev.target.id==='stmtFrom'){ STATE.stmtFrom = ev.target.value; renderMain(); return; }
+  if(ev.target.id==='stmtTo'){ STATE.stmtTo = ev.target.value; renderMain(); return; }
 });
 
 /* ==========================================================================
@@ -3774,6 +3997,8 @@ function renderMain(){
     outstanding: renderOutstanding,
     reminders: renderReminders,
     ledger: renderLedgerModule,
+    expenses: renderExpenses,
+    statementsummary: renderStatementSummary,
     employees: renderEmployees,
     attendance: renderAttendance,
     shifts: renderShifts,
@@ -3803,38 +4028,42 @@ function renderCustomers(){
           <td style="font-weight:700">${esc(c.name)}</td><td>${esc(c.contactPerson||'-')}</td><td class="mono">${esc(c.gstin||'-')}</td>
           <td class="mono">${esc(c.phone||'-')}</td><td>${esc(c.city||'-')}</td>
           <td class="mono" style="color:${c.outstanding>0?'var(--pp-red)':'var(--pp-green)'};font-weight:700">${inr(c.outstanding||0)}</td>
-          <td><span class="icon-btn" data-customer-detail="${c.id}" title="360° View"><i class="fa-solid fa-eye"></i></span></td>
+          <td><span class="icon-btn" data-customer-detail="${c.id}" title="360° View"><i class="fa-solid fa-eye"></i></span>
+              <span class="icon-btn" data-edit-customer="${c.id}" title="Edit"><i class="fa-solid fa-pen"></i></span></td>
         </tr>`).join('') || `<tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No customers added yet</div></td></tr>`}</tbody>
       </table>
     </div>
   `;
 }
 
-function customerForm(){
+function customerForm(custId){
+  const cu = custId ? DB.customers.find(x=>x.id===custId) : null;
   return `
+    <input type="hidden" id="custId" value="${cu?cu.id:''}">
     <div class="row g-3">
-      <div class="col-8"><label class="form-label">CUSTOMER / COMPANY NAME *</label><input class="form-control" id="custName" placeholder="e.g. Ashok Leyland Ltd"></div>
-      <div class="col-4"><label class="form-label">TYPE</label><select class="form-select" id="custType"><option>Company</option><option>Individual</option></select></div>
-      <div class="col-6"><label class="form-label">CONTACT PERSON</label><input class="form-control" id="custContact" placeholder="Contact person name"></div>
-      <div class="col-6"><label class="form-label">EMAIL</label><input type="email" class="form-control" id="custEmail" placeholder="email@company.com"></div>
-      <div class="col-6"><label class="form-label">PHONE *</label><input class="form-control" id="custPhone" placeholder="9840011223"></div>
-      <div class="col-6"><label class="form-label">ALTERNATE PHONE</label><input class="form-control" id="custAltPhone" placeholder="Optional"></div>
-      <div class="col-6"><label class="form-label">GSTIN</label><input class="form-control mono" id="custGstin" placeholder="33AAACA1234B1Z9"></div>
-      <div class="col-6"><label class="form-label">PAN</label><input class="form-control mono" id="custPan" placeholder="AAACA1234B"></div>
-      <div class="col-12"><label class="form-label">BILLING ADDRESS</label><textarea class="form-control" id="custBillAddr" rows="2" placeholder="Full billing address"></textarea></div>
-      <div class="col-4"><label class="form-label">CITY</label><input class="form-control" id="custCity" placeholder="City"></div>
-      <div class="col-4"><label class="form-label">STATE</label><input class="form-control" id="custState" placeholder="State"></div>
-      <div class="col-4"><label class="form-label">PINCODE</label><input class="form-control" id="custPincode" placeholder="641021"></div>
+      <div class="col-8"><label class="form-label">CUSTOMER / COMPANY NAME *</label><input class="form-control" id="custName" value="${esc(cu?cu.name:'')}" placeholder="e.g. Ashok Leyland Ltd"></div>
+      <div class="col-4"><label class="form-label">TYPE</label><select class="form-select" id="custType"><option ${!cu||cu.type==='Company'?'selected':''}>Company</option><option ${cu&&cu.type==='Individual'?'selected':''}>Individual</option></select></div>
+      <div class="col-6"><label class="form-label">CONTACT PERSON</label><input class="form-control" id="custContact" value="${esc(cu?cu.contactPerson:'')}" placeholder="Contact person name"></div>
+      <div class="col-6"><label class="form-label">EMAIL</label><input type="email" class="form-control" id="custEmail" value="${esc(cu?cu.email:'')}" placeholder="email@company.com"></div>
+      <div class="col-6"><label class="form-label">PHONE *</label><input class="form-control" id="custPhone" value="${esc(cu?cu.phone:'')}" placeholder="9840011223"></div>
+      <div class="col-6"><label class="form-label">ALTERNATE PHONE</label><input class="form-control" id="custAltPhone" value="${esc(cu?cu.altPhone:'')}" placeholder="Optional"></div>
+      <div class="col-6"><label class="form-label">GSTIN</label><input class="form-control mono" id="custGstin" value="${esc(cu?cu.gstin:'')}" placeholder="33AAACA1234B1Z9"></div>
+      <div class="col-6"><label class="form-label">PAN</label><input class="form-control mono" id="custPan" value="${esc(cu?cu.pan:'')}" placeholder="AAACA1234B"></div>
+      <div class="col-12"><label class="form-label">BILLING ADDRESS</label><textarea class="form-control" id="custBillAddr" rows="2" placeholder="Full billing address">${esc(cu?cu.address:'')}</textarea></div>
+      <div class="col-4"><label class="form-label">CITY</label><input class="form-control" id="custCity" value="${esc(cu?cu.city:'')}" placeholder="City"></div>
+      <div class="col-4"><label class="form-label">STATE</label><input class="form-control" id="custState" value="${esc(cu?cu.state:'')}" placeholder="State"></div>
+      <div class="col-4"><label class="form-label">PINCODE</label><input class="form-control" id="custPincode" value="${esc(cu?cu.pincode:'')}" placeholder="641021"></div>
       <div class="col-12">
-        <div class="form-check"><input class="form-check-input" type="checkbox" id="custSameShip" checked><label class="form-check-label" for="custSameShip" style="font-size:12px">Shipping address same as billing</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="custSameShip" ${!cu||cu.shippingAddress===cu.address?'checked':''}><label class="form-check-label" for="custSameShip" style="font-size:12px">Shipping address same as billing</label></div>
       </div>
-      <div class="col-12" id="custShipWrap" style="display:none"><label class="form-label">SHIPPING ADDRESS</label><textarea class="form-control" id="custShipAddr" rows="2" placeholder="Shipping address if different"></textarea></div>
-      <div class="col-4"><label class="form-label">CREDIT LIMIT (₹)</label><input type="number" class="form-control" id="custCreditLimit" value="500000"></div>
-      <div class="col-4"><label class="form-label">CREDIT PERIOD (Days)</label><input type="number" class="form-control" id="custCreditPeriod" value="30"></div>
+      <div class="col-12" id="custShipWrap" style="display:${cu&&cu.shippingAddress!==cu.address?'block':'none'}"><label class="form-label">SHIPPING ADDRESS</label><textarea class="form-control" id="custShipAddr" rows="2" placeholder="Shipping address if different">${esc(cu?cu.shippingAddress:'')}</textarea></div>
+      <div class="col-4"><label class="form-label">CREDIT LIMIT (₹)</label><input type="number" class="form-control" id="custCreditLimit" value="${cu?cu.creditLimit:500000}"></div>
+      <div class="col-4"><label class="form-label">CREDIT PERIOD (Days)</label><input type="number" class="form-control" id="custCreditPeriod" value="${cu?cu.creditPeriod:30}"></div>
       <div class="col-4"><label class="form-label">PAYMENT TERMS</label>
-        <select class="form-select" id="custPaymentTerms"><option>Advance</option><option selected>Net 30</option><option>Net 45</option><option>Net 60</option><option>Against Delivery</option></select>
+        <select class="form-select" id="custPaymentTerms">${['Advance','Net 30','Net 45','Net 60','Against Delivery'].map(t=>`<option ${cu?cu.paymentTerms===t:t==='Net 30'?'selected':''}>${t}</option>`).join('')}</select>
       </div>
-      <div class="col-12"><label class="form-label">NOTES</label><textarea class="form-control" id="custNotes" rows="2" placeholder="Any special notes about this customer"></textarea></div>
+      <div class="col-4"><label class="form-label">OPENING BALANCE (₹)</label><input type="number" class="form-control" id="custOpeningBalance" value="${cu&&cu.openingBalance?cu.openingBalance:0}" title="Amount already owed by this customer before using this system"></div>
+      <div class="col-12"><label class="form-label">NOTES</label><textarea class="form-control" id="custNotes" rows="2" placeholder="Any special notes about this customer">${esc(cu?cu.notes:'')}</textarea></div>
     </div>
   `;
 }
@@ -3842,10 +4071,12 @@ window.afterRender = window.afterRender; // no-op placeholder kept for compatibi
 
 function submitNewCustomer(){
   const c = currentCompany();
+  const id = document.getElementById('custId').value;
   const name = document.getElementById('custName').value.trim();
   if(!name){ toast('Customer name is required'); return; }
-  DB.customers.push({
-    id: uid('CU'), companyId:c.id, name,
+  const openingBalance = Number(document.getElementById('custOpeningBalance').value)||0;
+  const data = {
+    name,
     type:document.getElementById('custType').value,
     contactPerson:document.getElementById('custContact').value,
     email:document.getElementById('custEmail').value,
@@ -3861,12 +4092,20 @@ function submitNewCustomer(){
     creditLimit:Number(document.getElementById('custCreditLimit').value)||0,
     creditPeriod:Number(document.getElementById('custCreditPeriod').value)||0,
     paymentTerms:document.getElementById('custPaymentTerms').value,
-    notes:document.getElementById('custNotes').value,
-    outstanding:0,
-    createdDate: todayISO()
-  });
+    openingBalance,
+    notes:document.getElementById('custNotes').value
+  };
+  if(id){
+    const existing = DB.customers.find(x=>x.id===id);
+    const delta = openingBalance - (existing.openingBalance||0);
+    Object.assign(existing, data);
+    existing.outstanding = (existing.outstanding||0) + delta;
+    toast('Customer updated');
+  } else {
+    DB.customers.push({ id: uid('CU'), companyId:c.id, ...data, outstanding:openingBalance, createdDate: todayISO() });
+    toast('Customer "'+name+'" added');
+  }
   saveDB(); closeModal(); STATE.view='customers'; renderShell();
-  toast('Customer "'+name+'" added');
 }
 
 function customerDetail(custId){
@@ -4596,6 +4835,16 @@ document.addEventListener('click', function(ev){
   const btnNewCustomer = ev.target.closest('#btnNewCustomer');
   if(btnNewCustomer){
     openModal('Add New Customer', customerForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitCustomer">Add Customer</button>`);
+    document.getElementById('submitCustomer').onclick = submitNewCustomer;
+    const sameShip = document.getElementById('custSameShip');
+    const shipWrap = document.getElementById('custShipWrap');
+    sameShip.onchange = ()=>{ shipWrap.style.display = sameShip.checked ? 'none' : 'block'; };
+    return;
+  }
+  const editCustomerBtn = ev.target.closest('[data-edit-customer]');
+  if(editCustomerBtn){
+    const custId = editCustomerBtn.dataset.editCustomer;
+    openModal('Edit Customer', customerForm(custId), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitCustomer">Save Customer</button>`);
     document.getElementById('submitCustomer').onclick = submitNewCustomer;
     const sameShip = document.getElementById('custSameShip');
     const shipWrap = document.getElementById('custShipWrap');
@@ -6028,30 +6277,45 @@ function seedDB(){
   ];
 
   function defaultAccountHeads(companyId, prefix){
-    return [
-      { id:prefix+'-1', companyId, name:'Cash', type:'asset' },
-      { id:prefix+'-2', companyId, name:'Bank', type:'asset' },
-      { id:prefix+'-3', companyId, name:'Tools', type:'expense' },
-      { id:prefix+'-4', companyId, name:'Raw Materials', type:'asset' },
-      { id:prefix+'-5', companyId, name:'Sales', type:'income' },
-      { id:prefix+'-6', companyId, name:'Purchases', type:'expense' },
-      { id:prefix+'-7', companyId, name:'Capital', type:'liability' }
+    const heads = [
+      { id:prefix+'-1', companyId, name:'Cash', type:'asset', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-2', companyId, name:'Bank', type:'asset', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-3', companyId, name:'Tools', type:'expense', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-4', companyId, name:'Raw Materials', type:'asset', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-5', companyId, name:'Sales', type:'income', openingBalance:0, openingBalanceType:'credit' },
+      { id:prefix+'-6', companyId, name:'Purchases', type:'expense', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-7', companyId, name:'Capital', type:'liability', openingBalance:0, openingBalanceType:'credit' },
+      { id:prefix+'-8', companyId, name:'Fuel & Transport', type:'expense', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-9', companyId, name:'Electricity', type:'expense', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-10', companyId, name:'Office Expenses', type:'expense', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-11', companyId, name:'Maintenance', type:'expense', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-12', companyId, name:'Salaries & Wages', type:'expense', openingBalance:0, openingBalanceType:'debit' },
+      { id:prefix+'-13', companyId, name:'Miscellaneous Expense', type:'expense', openingBalance:0, openingBalanceType:'debit' }
     ];
+    return heads;
   }
   const accountHeads = [
     ...defaultAccountHeads('C1','AH-C1'),
     ...defaultAccountHeads('C2','AH-C2'),
     ...defaultAccountHeads('C3','AH-C3')
   ];
+  accountHeads.find(h=>h.id==='AH-C1-1').openingBalance = 500000;
+  accountHeads.find(h=>h.id==='AH-C1-7').openingBalance = 500000;
   const journalEntries = [
-    { id:'JE1', companyId:'C1', date:'2026-08-01', accountId:'AH-C1-1', drCr:'debit', amount:500000, narration:'Opening cash balance' },
-    { id:'JE2', companyId:'C1', date:'2026-08-01', accountId:'AH-C1-7', drCr:'credit', amount:500000, narration:'Opening capital' },
     { id:'JE3', companyId:'C1', date:'2026-08-05', accountId:'AH-C1-3', drCr:'debit', amount:15000, narration:'Carbide inserts purchased for CNC-01' },
     { id:'JE4', companyId:'C1', date:'2026-08-05', accountId:'AH-C1-1', drCr:'credit', amount:15000, narration:'Cash paid for tool purchase' },
     { id:'JE5', companyId:'C1', date:'2026-08-10', accountId:'AH-C1-6', drCr:'debit', amount:186000, narration:'Steel Round Bar 40mm consumed in production' },
     { id:'JE6', companyId:'C1', date:'2026-08-10', accountId:'AH-C1-4', drCr:'credit', amount:186000, narration:'Raw material stock consumed' },
     { id:'JE7', companyId:'C1', date:'2026-08-12', accountId:'AH-C1-1', drCr:'debit', amount:210000, narration:'Cash received against Flange Forging FL40 sale' },
-    { id:'JE8', companyId:'C1', date:'2026-08-12', accountId:'AH-C1-5', drCr:'credit', amount:210000, narration:'Sale of Flange Forging FL40 to Ashok Leyland' }
+    { id:'JE8', companyId:'C1', date:'2026-08-12', accountId:'AH-C1-5', drCr:'credit', amount:210000, narration:'Sale of Flange Forging FL40 to Ashok Leyland' },
+    { id:'JE9', companyId:'C1', date:'2026-08-15', accountId:'AH-C1-8', drCr:'debit', amount:4500, narration:'Diesel for delivery vehicle', refType:'expense', refId:'EXP1' },
+    { id:'JE10', companyId:'C1', date:'2026-08-15', accountId:'AH-C1-1', drCr:'credit', amount:4500, narration:'Diesel for delivery vehicle', refType:'expense', refId:'EXP1' },
+    { id:'JE11', companyId:'C1', date:'2026-08-20', accountId:'AH-C1-9', drCr:'debit', amount:12000, narration:'Factory electricity bill - August', refType:'expense', refId:'EXP2' },
+    { id:'JE12', companyId:'C1', date:'2026-08-20', accountId:'AH-C1-1', drCr:'credit', amount:12000, narration:'Factory electricity bill - August', refType:'expense', refId:'EXP2' }
+  ];
+  const expenses = [
+    { id:'EXP1', companyId:'C1', date:'2026-08-15', categoryAccountId:'AH-C1-8', amount:4500, paidFromAccountId:'AH-C1-1', narration:'Diesel for delivery vehicle' },
+    { id:'EXP2', companyId:'C1', date:'2026-08-20', categoryAccountId:'AH-C1-9', amount:12000, paidFromAccountId:'AH-C1-1', narration:'Factory electricity bill - August' }
   ];
 
   const saleOrders = [
@@ -6462,7 +6726,7 @@ function seedDB(){
   ];
 
   return {
-    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes, components, reminders: [], materialSupplies, accountHeads, journalEntries,
+    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes, components, reminders: [], materialSupplies, accountHeads, journalEntries, expenses,
     saleOrders, purchaseOrders, STAGES, jobCards, plasticBatches, outsourcePOs,
     returns, debitNotes, scrapEntries, reworkEntries, assetCategories, assets,
     invoices, deliveryChallans, paymentReceipts, ewayBills,
@@ -6711,7 +6975,10 @@ function applyRealCompanyDetails(db){
    ========================================================================== */
 function migrateDB(db){
   db.vendors = db.vendors || [];
-  db.vendors.forEach(v=>{ if(v.gstin===undefined) v.gstin=''; if(v.termsConditions===undefined) v.termsConditions=''; });
+  db.vendors.forEach(v=>{ if(v.gstin===undefined) v.gstin=''; if(v.termsConditions===undefined) v.termsConditions=''; if(v.openingBalance===undefined) v.openingBalance=0; });
+
+  db.customers = db.customers || [];
+  db.customers.forEach(c=>{ if(c.openingBalance===undefined) c.openingBalance=0; });
 
   db.purchaseOrders = db.purchaseOrders || [];
   db.purchaseOrders.forEach(p=>{
@@ -6741,14 +7008,30 @@ function migrateDB(db){
   if(!db.accountHeads){
     db.accountHeads = [];
     (db.companies||[]).forEach(c=>{
-      ['Cash','Bank','Tools','Raw Materials','Sales','Purchases','Capital'].forEach((name,i)=>{
-        const types = ['asset','asset','expense','asset','income','expense','liability'];
-        db.accountHeads.push({ id:uid('AH'), companyId:c.id, name, type:types[i] });
+      const names = ['Cash','Bank','Tools','Raw Materials','Sales','Purchases','Capital','Fuel & Transport','Electricity','Office Expenses','Maintenance','Salaries & Wages','Miscellaneous Expense'];
+      const types = ['asset','asset','expense','asset','income','expense','liability','expense','expense','expense','expense','expense','expense'];
+      const drCrTypes = ['debit','debit','debit','debit','credit','debit','credit','debit','debit','debit','debit','debit','debit'];
+      names.forEach((name,i)=>{
+        db.accountHeads.push({ id:uid('AH'), companyId:c.id, name, type:types[i], openingBalance:0, openingBalanceType:drCrTypes[i] });
+      });
+    });
+  } else {
+    db.accountHeads.forEach(h=>{
+      if(h.openingBalance===undefined) h.openingBalance = 0;
+      if(!h.openingBalanceType) h.openingBalanceType = (h.type==='income'||h.type==='liability') ? 'credit' : 'debit';
+    });
+    const existingNames = new Set(db.accountHeads.map(h=>h.name));
+    (db.companies||[]).forEach(c=>{
+      [['Fuel & Transport','expense'],['Electricity','expense'],['Office Expenses','expense'],['Maintenance','expense'],['Salaries & Wages','expense'],['Miscellaneous Expense','expense']].forEach(([name,type])=>{
+        if(!db.accountHeads.some(h=>h.companyId===c.id && h.name===name)){
+          db.accountHeads.push({ id:uid('AH'), companyId:c.id, name, type, openingBalance:0, openingBalanceType:'debit' });
+        }
       });
     });
   }
   db.journalEntries = db.journalEntries || [];
   db.advances = db.advances || [];
+  db.expenses = db.expenses || [];
 
   if(!db.tools){
     db.tools = [];

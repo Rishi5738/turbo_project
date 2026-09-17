@@ -372,286 +372,9 @@ function todayISO(){ return new Date().toISOString().slice(0,10); }
 function nowISO(){ return new Date().toISOString(); }
 function esc(s){ if(s===undefined||s===null) return ''; return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
-function seedDB(){
-  const companies = [
-    { id:'C1', code:'THT', name:'Turbo Hi Tech Forge', gstin:'33AACCT1234F1Z5', type:'forging',
-      address:'Plot 14, SIDCO Industrial Estate, Coimbatore - 641021', phone:'0422-4567890', email:'accounts@turbohitechforge.com',
-      shiftHours:12, otMultiplier:1.5, color:'#ea580c' },
-    { id:'C2', code:'TMT', name:'Turbo Machine Tool', gstin:'33AACCT5678G1Z2', type:'plastic',
-      address:'Plot 21, SIDCO Industrial Estate, Coimbatore - 641021', phone:'0422-4567891', email:'accounts@turbomachinetool.com',
-      shiftHours:12, otMultiplier:1.5, color:'#2563eb' },
-    { id:'C3', code:'STF', name:'Sivam Techno Forge', gstin:'33AACCS9012H1Z8', type:'forging',
-      address:'SIPCOT Industrial Complex, Perundurai, Erode - 638052', phone:'04294-223344', email:'accounts@sivamtechnoforge.com',
-      shiftHours:12, otMultiplier:1.5, color:'#7c3aed' }
-  ];
 
-  const users = [
-    { id:'U1', name:'Rajesh Kumar', role:'admin', companyIds:['C1','C2','C3'], username:'admin' },
-    { id:'U2', name:'Murugan S', role:'supervisor', companyIds:['C1','C3'], username:'supervisor_forge' },
-    { id:'U3', name:'Karthik V', role:'supervisor', companyIds:['C2'], username:'supervisor_plastic' },
-    { id:'U4', name:'Priya Accounts', role:'accounts', companyIds:['C1','C2','C3'], username:'accounts' },
-    { id:'U5', name:'Deepa HR', role:'hr', companyIds:['C1','C2','C3'], username:'hr' }
-  ];
 
-  const customers = [
-    { id:'CU1', companyId:'C1', name:'Ashok Leyland Ltd', gstin:'33AAACA1234B1Z9', phone:'9840011223', address:'Chennai', outstanding:284500 },
-    { id:'CU2', companyId:'C1', name:'TVS Motor Company', gstin:'33AAACT5678C1Z1', phone:'9840033445', address:'Hosur', outstanding:0 },
-    { id:'CU3', companyId:'C3', name:'Wheels India Ltd', gstin:'33AAACW9012D1Z3', phone:'9840055667', address:'Padi, Chennai', outstanding:156000 },
-    { id:'CU4', companyId:'C2', name:'Supreme Industries', gstin:'27AAACS1234E1Z5', phone:'9820011223', address:'Mumbai', outstanding:98750 },
-    { id:'CU5', companyId:'C2', name:'Nilkamal Ltd', gstin:'27AAACN5678F1Z7', phone:'9820033445', address:'Mumbai', outstanding:0 }
-  ];
 
-  const vendors = [
-    { id:'V1', companyId:'C1', name:'SAIL Steel Distributors', phone:'9843011223', material:'Steel Round Bars', address:'Coimbatore' },
-    { id:'V2', companyId:'C3', name:'Tata Steel Agency', phone:'9843033445', material:'Steel Rods', address:'Erode' },
-    { id:'V3', companyId:'C2', name:'Reliance Polymers', phone:'9843055667', material:'HDPE/PP Granules', address:'Coimbatore' },
-    { id:'V4', companyId:'C2', name:'GreenCycle Recyclers', phone:'9843077889', material:'Plastic Recycling Outsource', address:'Tirupur' }
-  ];
-
-  const machines = [
-    { id:'M1', companyId:'C1', name:'Cutting Machine 1', type:'Cutting', status:'running' },
-    { id:'M2', companyId:'C1', name:'Cutting Machine 2', type:'Cutting', status:'running' },
-    { id:'M3', companyId:'C1', name:'Forging Furnace 1', type:'Forging', status:'running' },
-    { id:'M4', companyId:'C1', name:'Forging Furnace 2', type:'Forging', status:'idle' },
-    { id:'M5', companyId:'C1', name:'CNC-01', type:'Machining', status:'running' },
-    { id:'M6', companyId:'C1', name:'VMC-01', type:'Machining', status:'running' },
-    { id:'M7', companyId:'C1', name:'VMC-02', type:'Machining', status:'running' },
-    { id:'M8', companyId:'C3', name:'Cutting Machine 1', type:'Cutting', status:'running' },
-    { id:'M9', companyId:'C3', name:'Forging Furnace 1', type:'Forging', status:'running' },
-    { id:'M10', companyId:'C3', name:'CNC-01', type:'Machining', status:'running' },
-    { id:'M11', companyId:'C3', name:'VMC-01', type:'Machining', status:'running' },
-    { id:'M12', companyId:'C2', name:'Injection Molding M/c 1', type:'Molding', status:'running' },
-    { id:'M13', companyId:'C2', name:'Injection Molding M/c 2', type:'Molding', status:'running' },
-    { id:'M14', companyId:'C2', name:'Finishing Line 1', type:'Finishing', status:'running' }
-  ];
-
-  const rawMaterials = [
-    { id:'RM1', companyId:'C1', name:'Steel Round Bar 40mm', unit:'Kg', currentStock:4200, reorderLevel:1000, dailyAvg:180 },
-    { id:'RM2', companyId:'C1', name:'Steel Round Bar 60mm', unit:'Kg', currentStock:850, reorderLevel:1000, dailyAvg:140 },
-    { id:'RM3', companyId:'C1', name:'Steel Round Bar 80mm', unit:'Kg', currentStock:2600, reorderLevel:800, dailyAvg:95 },
-    { id:'RM4', companyId:'C3', name:'Steel Round Bar 50mm', unit:'Kg', currentStock:3100, reorderLevel:900, dailyAvg:160 },
-    { id:'RM5', companyId:'C3', name:'Steel Round Bar 35mm', unit:'Kg', currentStock:620, reorderLevel:700, dailyAvg:110 },
-    { id:'RM6', companyId:'C2', name:'HDPE Granules', unit:'Kg', currentStock:5400, reorderLevel:1500, dailyAvg:320 },
-    { id:'RM7', companyId:'C2', name:'PP Granules', unit:'Kg', currentStock:1200, reorderLevel:1500, dailyAvg:210 },
-    { id:'RM8', companyId:'C2', name:'Recycled Regrind', unit:'Kg', currentStock:780, reorderLevel:500, dailyAvg:90 }
-  ];
-
-  const finishedInventory = [
-    { id:'FI1', companyId:'C1', name:'Flange Forging - FL40', unit:'Pcs', currentStock:340 },
-    { id:'FI2', companyId:'C1', name:'Shaft Forging - SH60', unit:'Pcs', currentStock:120 },
-    { id:'FI3', companyId:'C3', name:'Hub Forging - HB50', unit:'Pcs', currentStock:210 },
-    { id:'FI4', companyId:'C2', name:'Plastic Crate - PC100', unit:'Pcs', currentStock:1450 },
-    { id:'FI5', companyId:'C2', name:'Plastic Pallet - PP200', unit:'Pcs', currentStock:530 }
-  ];
-
-  // Sale Orders
-  const saleOrders = [
-    { id:'SO-THT-1001', companyId:'C1', customerId:'CU1', item:'Flange Forging FL40', qty:500, rate:420, orderDate:'2026-08-05', dueDate:'2026-08-30', status:'in-progress' },
-    { id:'SO-THT-1002', companyId:'C1', customerId:'CU2', item:'Shaft Forging SH60', qty:200, rate:680, orderDate:'2026-08-10', dueDate:'2026-09-02', status:'in-progress' },
-    { id:'SO-STF-1001', companyId:'C3', customerId:'CU3', item:'Hub Forging HB50', qty:350, rate:510, orderDate:'2026-08-08', dueDate:'2026-08-28', status:'in-progress' },
-    { id:'SO-TMT-1001', companyId:'C2', customerId:'CU4', item:'Plastic Crate PC100', qty:2000, rate:145, orderDate:'2026-08-12', dueDate:'2026-08-26', status:'in-progress' },
-    { id:'SO-TMT-1002', companyId:'C2', customerId:'CU5', item:'Plastic Pallet PP200', qty:600, rate:390, orderDate:'2026-08-14', dueDate:'2026-09-01', status:'in-progress' }
-  ];
-
-  // Purchase Orders
-  const purchaseOrders = [
-    { id:'PO-THT-501', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 40mm', qty:3000, rate:62, orderDate:'2026-08-01', status:'received' },
-    { id:'PO-THT-502', companyId:'C1', vendorId:'V1', item:'Steel Round Bar 60mm', qty:1500, rate:64, orderDate:'2026-08-15', status:'partial' },
-    { id:'PO-STF-501', companyId:'C3', vendorId:'V2', item:'Steel Round Bar 50mm', qty:2500, rate:63, orderDate:'2026-08-03', status:'received' },
-    { id:'PO-TMT-501', companyId:'C2', vendorId:'V3', item:'HDPE Granules', qty:4000, rate:88, orderDate:'2026-08-05', status:'received' },
-    { id:'PO-TMT-502', companyId:'C2', vendorId:'V4', item:'Recycled Regrind (Outsource)', qty:500, rate:35, orderDate:'2026-08-18', status:'sent', isOutsource:true }
-  ];
-
-  const STAGES = ['Cutting','Forging','Machining','Final Inspection','Dispatch'];
-
-  // Job Cards (Turbo Hi Tech + Sivam Techno Forge)
-  const jobCards = [
-    { id:'JC-THT-2001', companyId:'C1', soId:'SO-THT-1001', item:'Flange Forging FL40', qty:500, currentStage:2, stageStatus:'in-progress',
-      createdDate:'2026-08-06', priority:'high',
-      stages:{
-        Cutting:{status:'done', entries:[
-          {id:uid('E'), machineId:'M1', date:'2026-08-06', hour:'08:00-09:00', qtyProduced:42, outerDia:40.2, totalLength:120.5, weight:3.15, operator:'Selvam'},
-          {id:uid('E'), machineId:'M1', date:'2026-08-06', hour:'09:00-10:00', qtyProduced:45, outerDia:40.1, totalLength:120.3, weight:3.12, operator:'Selvam'},
-          {id:uid('E'), machineId:'M2', date:'2026-08-06', hour:'08:00-09:00', qtyProduced:40, outerDia:40.3, totalLength:120.6, weight:3.18, operator:'Ravi'}
-        ]},
-        Forging:{status:'done', entries:[
-          {id:uid('E'), machineId:'M3', date:'2026-08-07', hour:'08:00-09:00', qtyProduced:38, outerDia1:65.4, outerDia2:42.1, totalLength:118.2, stepLength:22.5, boreDia:18.2, weight:3.4, operator:'Murugan'},
-          {id:uid('E'), machineId:'M3', date:'2026-08-07', hour:'09:00-10:00', qtyProduced:40, outerDia1:65.2, outerDia2:42.0, totalLength:118.0, stepLength:22.4, boreDia:18.1, weight:3.38, operator:'Murugan'}
-        ]},
-        Machining:{status:'in-progress', entries:[
-          {id:uid('E'), machineId:'M5', date:'2026-08-08', hour:'08:00-09:00', qtyProduced:35, processType:'CNC Polish', operator:'Karthik'},
-          {id:uid('E'), machineId:'M6', date:'2026-08-08', hour:'09:00-10:00', qtyProduced:30, processType:'VMC Drilling', operator:'Ganesh'}
-        ]},
-        'Final Inspection':{status:'pending', entries:[]},
-        Dispatch:{status:'pending', entries:[]}
-      }
-    },
-    { id:'JC-THT-2002', companyId:'C1', soId:'SO-THT-1002', item:'Shaft Forging SH60', qty:200, currentStage:0, stageStatus:'in-progress',
-      createdDate:'2026-08-11', priority:'medium',
-      stages:{
-        Cutting:{status:'in-progress', entries:[
-          {id:uid('E'), machineId:'M2', date:'2026-08-20', hour:'10:00-11:00', qtyProduced:18, outerDia:60.1, totalLength:150.2, weight:5.4, operator:'Ravi'}
-        ]},
-        Forging:{status:'pending', entries:[]}, Machining:{status:'pending', entries:[]},
-        'Final Inspection':{status:'pending', entries:[]}, Dispatch:{status:'pending', entries:[]}
-      }
-    },
-    { id:'JC-STF-3001', companyId:'C3', soId:'SO-STF-1001', item:'Hub Forging HB50', qty:350, currentStage:3, stageStatus:'in-progress',
-      createdDate:'2026-08-09', priority:'high',
-      stages:{
-        Cutting:{status:'done', entries:[
-          {id:uid('E'), machineId:'M8', date:'2026-08-09', hour:'08:00-09:00', qtyProduced:44, outerDia:50.2, totalLength:110.4, weight:2.9, operator:'Suresh'}
-        ]},
-        Forging:{status:'done', entries:[
-          {id:uid('E'), machineId:'M9', date:'2026-08-10', hour:'08:00-09:00', qtyProduced:42, outerDia1:70.1, outerDia2:48.3, totalLength:108.5, stepLength:20.1, boreDia:16.4, weight:3.1, operator:'Pandi'}
-        ]},
-        Machining:{status:'done', entries:[
-          {id:uid('E'), machineId:'M10', date:'2026-08-12', hour:'08:00-09:00', qtyProduced:40, processType:'CNC Polish', operator:'Vignesh'}
-        ]},
-        'Final Inspection':{status:'in-progress', entries:[
-          {id:uid('E'), date:'2026-08-22', qtyChecked:150, qtyPassed:142, qtyRejected:8, inspector:'Deepak', remarks:'Minor dia variation on 8 pcs'}
-        ]},
-        Dispatch:{status:'pending', entries:[]}
-      }
-    }
-  ];
-
-  // Turbo Machine Tool - Production Batches (Plastic - separate process, qty-wise, daily)
-  const plasticBatches = [
-    { id:'PB-TMT-4001', companyId:'C2', soId:'SO-TMT-1001', item:'Plastic Crate PC100', bomKgPerPc:1.8, targetQty:2000,
-      createdDate:'2026-08-13', status:'in-progress',
-      entries:[
-        { id:uid('E'), date:'2026-08-13', machineId:'M12', rawMaterialKg:900, qtyProduced:480, wasteKg:22, operator:'Bala', shift:'Day' },
-        { id:uid('E'), date:'2026-08-14', machineId:'M12', rawMaterialKg:920, qtyProduced:495, wasteKg:18, operator:'Bala', shift:'Day' },
-        { id:uid('E'), date:'2026-08-15', machineId:'M13', rawMaterialKg:850, qtyProduced:460, wasteKg:20, operator:'Mani', shift:'Night' }
-      ],
-      finishingEntries:[
-        { id:uid('E'), date:'2026-08-14', machineId:'M14', qtyFinished:470, qtyRejected:10, operator:'Suriya' },
-        { id:uid('E'), date:'2026-08-15', machineId:'M14', qtyFinished:485, qtyRejected:10, operator:'Suriya' }
-      ]
-    },
-    { id:'PB-TMT-4002', companyId:'C2', soId:'SO-TMT-1002', item:'Plastic Pallet PP200', bomKgPerPc:3.2, targetQty:600,
-      createdDate:'2026-08-15', status:'in-progress',
-      entries:[
-        { id:uid('E'), date:'2026-08-15', machineId:'M13', rawMaterialKg:640, qtyProduced:190, wasteKg:15, operator:'Mani', shift:'Day' }
-      ],
-      finishingEntries:[]
-    }
-  ];
-
-  // Outsource Recycle POs (Turbo Machine Tool)
-  const outsourcePOs = [
-    { id:'OPO-TMT-01', companyId:'C2', vendorId:'V4', item:'Waste Plastic Regrind Processing', qtySentKg:600, qtyReceivedKg:540, sentDate:'2026-08-10', receivedDate:'2026-08-17', rate:35, status:'received' },
-    { id:'OPO-TMT-02', companyId:'C2', vendorId:'V4', item:'Waste Plastic Regrind Processing', qtySentKg:420, qtyReceivedKg:0, sentDate:'2026-08-20', receivedDate:null, rate:35, status:'sent' }
-  ];
-
-  // Returns / Debit Notes
-  const returns = [
-    { id:'RTN-THT-01', companyId:'C1', poId:'PO-THT-502', vendorId:'V1', item:'Steel Round Bar 60mm', qty:120, reason:'Dia out of tolerance (60.8mm vs 60.0±0.3mm spec)',
-      date:'2026-08-16', debitNoteId:'DN-THT-01', debitAmount:7680, returnDCNo:'RDC-THT-0001' }
-  ];
-  const debitNotes = [
-    { id:'DN-THT-01', companyId:'C1', vendorId:'V1', returnId:'RTN-THT-01', amount:7680, date:'2026-08-16', reason:'Material rejected - dimension variation', status:'issued' }
-  ];
-
-  // Scrap Management (all stages)
-  const scrapEntries = [
-    { id:uid('SC'), companyId:'C1', jobCardId:'JC-THT-2001', stage:'Cutting', date:'2026-08-06', weightKg:14.2, type:'Off-cut', disposedStatus:'in-store' },
-    { id:uid('SC'), companyId:'C1', jobCardId:'JC-THT-2001', stage:'Forging', date:'2026-08-07', weightKg:9.6, type:'Flash/Burr', disposedStatus:'in-store' },
-    { id:uid('SC'), companyId:'C1', jobCardId:'JC-THT-2001', stage:'Machining', date:'2026-08-08', weightKg:6.1, type:'Metal Chips', disposedStatus:'sold', soldTo:'Local Scrap Dealer', amount:1220 },
-    { id:uid('SC'), companyId:'C3', jobCardId:'JC-STF-3001', stage:'Cutting', date:'2026-08-09', weightKg:11.8, type:'Off-cut', disposedStatus:'in-store' },
-    { id:uid('SC'), companyId:'C3', jobCardId:'JC-STF-3001', stage:'Final Inspection', date:'2026-08-22', weightKg:3.2, type:'Rejected Pcs', disposedStatus:'in-store' },
-    { id:uid('SC'), companyId:'C2', jobCardId:'PB-TMT-4001', stage:'Molding', date:'2026-08-13', weightKg:22, type:'Runner Waste', disposedStatus:'sent-recycle' },
-    { id:uid('SC'), companyId:'C2', jobCardId:'PB-TMT-4001', stage:'Finishing', date:'2026-08-14', weightKg:5.4, type:'Trim Waste', disposedStatus:'sent-recycle' }
-  ];
-
-  // Rework History
-  const reworkEntries = [
-    { id:uid('RW'), companyId:'C3', jobCardId:'JC-STF-3001', stage:'Final Inspection', date:'2026-08-22', qty:8, reason:'Outer dia 0.4mm over tolerance', action:'Re-machined on CNC-01', status:'completed', reworkedBy:'Vignesh' }
-  ];
-
-  // Asset Management (dynamic categories)
-  const assetCategories = [
-    { id:'AC1', name:'Machinery' }, { id:'AC2', name:'Vehicle' }, { id:'AC3', name:'Tool/Die' }, { id:'AC4', name:'IT Equipment' }, { id:'AC5', name:'Furniture' }
-  ];
-  const assets = [
-    { id:'AS1', companyId:'C1', categoryId:'AC1', name:'Forging Furnace 1', code:'THT-AST-001', purchaseDate:'2022-03-14', value:1250000, location:'Forging Bay', status:'active' },
-    { id:'AS2', companyId:'C1', categoryId:'AC2', name:'Tata Ace Delivery Van', code:'THT-AST-002', purchaseDate:'2023-06-01', value:680000, location:'Dispatch Yard', status:'active' },
-    { id:'AS3', companyId:'C1', categoryId:'AC3', name:'FL40 Forging Die Set', code:'THT-AST-003', purchaseDate:'2024-01-20', value:145000, location:'Die Store', status:'active' },
-    { id:'AS4', companyId:'C3', categoryId:'AC1', name:'CNC-01', code:'STF-AST-001', purchaseDate:'2021-11-10', value:2100000, location:'Machining Bay', status:'active' },
-    { id:'AS5', companyId:'C2', categoryId:'AC1', name:'Injection Molding M/c 1', code:'TMT-AST-001', purchaseDate:'2022-08-05', value:3400000, location:'Molding Floor', status:'active' },
-    { id:'AS6', companyId:'C2', categoryId:'AC4', name:'Dell Server - Production DB', code:'TMT-AST-002', purchaseDate:'2024-04-12', value:185000, location:'Server Room', status:'active' }
-  ];
-
-  // Accounts: Invoices, DCs, Payment Receipts, E-way bills
-  const invoices = [
-    { id:'INV-THT-3001', companyId:'C1', soId:'SO-THT-1001', customerId:'CU1', date:'2026-08-20', item:'Flange Forging FL40', qty:250, rate:420, amount:105000, gst:18900, total:123900, status:'partial-paid', paidAmount:80000 },
-    { id:'INV-STF-3001', companyId:'C3', soId:'SO-STF-1001', customerId:'CU3', date:'2026-08-23', item:'Hub Forging HB50', qty:142, rate:510, amount:72420, gst:13036, total:85456, status:'unpaid', paidAmount:0 },
-    { id:'INV-TMT-3001', companyId:'C2', soId:'SO-TMT-1001', customerId:'CU4', date:'2026-08-15', item:'Plastic Crate PC100', qty:470, rate:145, amount:68150, gst:12267, total:80417, status:'partial-paid', paidAmount:40000 }
-  ];
-  const deliveryChallans = [
-    { id:'DC-THT-2001', companyId:'C1', invoiceId:'INV-THT-3001', date:'2026-08-20', item:'Flange Forging FL40', qty:250, vehicleNo:'TN-38-AB-1234', driverName:'Muthu' },
-    { id:'DC-TMT-2001', companyId:'C2', invoiceId:'INV-TMT-3001', date:'2026-08-15', item:'Plastic Crate PC100', qty:470, vehicleNo:'TN-38-CD-5678', driverName:'Sekar' }
-  ];
-  const paymentReceipts = [
-    { id:'PR-THT-001', companyId:'C1', customerId:'CU1', invoiceId:'INV-THT-3001', date:'2026-08-21', amount:80000, mode:'NEFT', refNo:'NEFT2026082112345' },
-    { id:'PR-TMT-001', companyId:'C2', customerId:'CU4', invoiceId:'INV-TMT-3001', date:'2026-08-16', amount:40000, mode:'UPI', refNo:'UPI2026081698765' }
-  ];
-  const ewayBills = [
-    { id:'EWB-THT-001', companyId:'C1', invoiceId:'INV-THT-3001', ewbNo:'', status:'pending-api', vehicleNo:'TN-38-AB-1234', distance:0 }
-  ];
-
-  // HRMS
-  const departments = ['Production','Quality','Stores','Accounts','HR','Admin','Dispatch','Maintenance'];
-  const shiftPatterns = [
-    { id:'SH1', companyId:'C1', name:'General 12hr', startTime:'08:00', endTime:'20:00', hours:12 },
-    { id:'SH2', companyId:'C1', name:'Night 12hr', startTime:'20:00', endTime:'08:00', hours:12 },
-    { id:'SH3', companyId:'C3', name:'General 12hr', startTime:'08:00', endTime:'20:00', hours:12 },
-    { id:'SH4', companyId:'C3', name:'Night 12hr', startTime:'20:00', endTime:'08:00', hours:12 },
-    { id:'SH5', companyId:'C2', name:'Day 12hr', startTime:'07:00', endTime:'19:00', hours:12 },
-    { id:'SH6', companyId:'C2', name:'Night 12hr', startTime:'19:00', endTime:'07:00', hours:12 }
-  ];
-  const employees = [
-    { id:'EMP001', companyId:'C1', name:'Selvam K', dept:'Production', designation:'Cutting Operator', shiftId:'SH1', phone:'9843101010', doj:'2021-03-10', salary:18500, status:'active', geoLock:true },
-    { id:'EMP002', companyId:'C1', name:'Murugan S', dept:'Production', designation:'Forging Supervisor', shiftId:'SH1', phone:'9843101011', doj:'2019-06-15', salary:28000, status:'active', geoLock:true },
-    { id:'EMP003', companyId:'C1', name:'Karthik V', dept:'Production', designation:'CNC Operator', shiftId:'SH1', phone:'9843101012', doj:'2022-01-20', salary:21000, status:'active', geoLock:true },
-    { id:'EMP004', companyId:'C1', name:'Deepak R', dept:'Quality', designation:'QC Inspector', shiftId:'SH1', phone:'9843101013', doj:'2020-09-05', salary:22500, status:'active', geoLock:true },
-    { id:'EMP005', companyId:'C3', name:'Suresh P', dept:'Production', designation:'Cutting Operator', shiftId:'SH3', phone:'9843101014', doj:'2021-08-12', salary:18500, status:'active', geoLock:true },
-    { id:'EMP006', companyId:'C3', name:'Pandi M', dept:'Production', designation:'Forging Operator', shiftId:'SH3', phone:'9843101015', doj:'2020-02-28', salary:20500, status:'active', geoLock:true },
-    { id:'EMP007', companyId:'C2', name:'Bala S', dept:'Production', designation:'Molding Operator', shiftId:'SH5', phone:'9843101016', doj:'2022-04-18', salary:19500, status:'active', geoLock:true },
-    { id:'EMP008', companyId:'C2', name:'Mani R', dept:'Production', designation:'Molding Operator (Night)', shiftId:'SH6', phone:'9843101017', doj:'2022-07-22', salary:19500, status:'active', geoLock:true },
-    { id:'EMP009', companyId:'C2', name:'Suriya K', dept:'Production', designation:'Finishing Operator', shiftId:'SH5', phone:'9843101018', doj:'2023-01-10', salary:17500, status:'active', geoLock:true },
-    { id:'EMP010', companyId:'C1', name:'Priya Accounts', dept:'Accounts', designation:'Accounts Executive', shiftId:'SH1', phone:'9843101019', doj:'2019-11-01', salary:26000, status:'active', geoLock:false }
-  ];
-  const attendance = [
-    { id:uid('ATT'), empId:'EMP001', companyId:'C1', date:'2026-08-24', inTime:'08:02', outTime:'20:10', hoursWorked:12.13, otHours:0.13, status:'present', geoLat:11.0168, geoLng:76.9558, geoVerified:true },
-    { id:uid('ATT'), empId:'EMP002', companyId:'C1', date:'2026-08-24', inTime:'07:58', outTime:'20:35', hoursWorked:12.6, otHours:0.6, status:'present', geoLat:11.0169, geoLng:76.9559, geoVerified:true },
-    { id:uid('ATT'), empId:'EMP003', companyId:'C1', date:'2026-08-24', inTime:'08:15', outTime:null, hoursWorked:0, otHours:0, status:'present', geoLat:11.0167, geoLng:76.9557, geoVerified:true },
-    { id:uid('ATT'), empId:'EMP005', companyId:'C3', date:'2026-08-24', inTime:'08:05', outTime:'20:05', hoursWorked:12, otHours:0, status:'present', geoLat:11.2789, geoLng:77.5977, geoVerified:true },
-    { id:uid('ATT'), empId:'EMP007', companyId:'C2', date:'2026-08-24', inTime:'07:00', outTime:null, hoursWorked:0, otHours:0, status:'present', geoLat:11.0201, geoLng:76.9601, geoVerified:true },
-    { id:uid('ATT'), empId:'EMP006', companyId:'C3', date:'2026-08-24', inTime:null, outTime:null, hoursWorked:0, otHours:0, status:'absent', geoLat:null, geoLng:null, geoVerified:false }
-  ];
-  const salarySlips = [
-    { id:uid('SAL'), empId:'EMP001', companyId:'C1', month:'2026-07', basic:18500, otAmount:1850, deductions:925, netPay:19425, generatedDate:'2026-08-02', status:'paid' },
-    { id:uid('SAL'), empId:'EMP002', companyId:'C1', month:'2026-07', basic:28000, otAmount:3200, deductions:1400, netPay:29800, generatedDate:'2026-08-02', status:'paid' }
-  ];
-
-  return {
-    companies, users, customers, vendors, machines, rawMaterials, finishedInventory,
-    saleOrders, purchaseOrders, STAGES, jobCards, plasticBatches, outsourcePOs,
-    returns, debitNotes, scrapEntries, reworkEntries, assetCategories, assets,
-    invoices, deliveryChallans, paymentReceipts, ewayBills,
-    departments, shiftPatterns, employees, attendance, salarySlips,
-    counters:{ so:1003, po:503, jc:2003, jcSTF:3002, inv:3002, dc:2002, pr:2, dn:2, rtn:2, opo:3 }
-  };
-}
-
-function loadDB(){
-  const raw = localStorage.getItem(LS_KEY);
-  if(raw){ try{ DB = JSON.parse(raw); return; }catch(e){} }
-  DB = seedDB();
-  saveDB();
-}
 function saveDB(){ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }
 function resetDB(){ if(confirm('Reset all demo data to default seed? This cannot be undone.')){ DB = seedDB(); saveDB(); location.reload(); } }
 
@@ -674,30 +397,7 @@ const ROLES = [
 ];
 let selectedRole = 'admin';
 
-function renderLogin(){
-  const el = document.getElementById('loginScreen');
-  el.innerHTML = `
-    <div class="login-card">
-      <div class="login-logo">TG</div>
-      <h4>Turbo Group ERP</h4>
-      <p class="sub">Process Management System &middot; Turbo Hi Tech Forge &bull; Turbo Machine Tool &bull; Sivam Techno Forge</p>
-      <label class="form-label">LOGIN AS</label>
-      <div class="role-pick" id="rolePick">
-        ${ROLES.map(r=>`<div class="role-btn ${r.id===selectedRole?'active':''}" data-role="${r.id}"><i class="fa-solid ${r.icon}"></i>${r.label}</div>`).join('')}
-      </div>
-      <label class="form-label">USERNAME</label>
-      <input type="text" class="form-control mb-3" id="loginUser" placeholder="e.g. admin" value="admin">
-      <label class="form-label">PASSWORD</label>
-      <input type="password" class="form-control mb-3" id="loginPass" placeholder="••••••••" value="demo1234">
-      <button class="btn btn-pp w-100 py-2" id="loginBtn"><i class="fa-solid fa-right-to-bracket me-1"></i> Login to Dashboard</button>
-      <p class="text-center mt-3" style="font-size:11px;color:var(--pp-stone-400)">Demo build &middot; Zerame Infotech &middot; PrintPark UI</p>
-    </div>
-  `;
-  el.querySelectorAll('.role-btn').forEach(b=>{
-    b.onclick = ()=>{ selectedRole = b.dataset.role; renderLogin(); };
-  });
-  document.getElementById('loginBtn').onclick = doLogin;
-}
+
 
 function doLogin(){
   const uname = document.getElementById('loginUser').value.trim() || 'admin';
@@ -824,25 +524,7 @@ const NAV_MAP = {
 
 function userCompanies(){ return STATE.userObj.companyIds.map(id=>getCompany(id)); }
 
-function renderTopbar(){
-  const c = currentCompany();
-  const tb = document.getElementById('topbar');
-  tb.innerHTML = `
-    <div class="brand"><div class="sq">TG</div> Turbo Group ERP</div>
-    <select class="company-switch" id="companySwitcher">
-      ${userCompanies().map(co=>`<option value="${co.id}" ${co.id===STATE.companyId?'selected':''}>${esc(co.name)} (${co.code})</option>`).join('')}
-    </select>
-    <div class="spacer"></div>
-    <span class="role-chip">${ROLES.find(r=>r.id===STATE.role).label.toUpperCase()}</span>
-    <div class="userbox">
-      <i class="fa-solid fa-circle-user" style="font-size:18px;color:var(--pp-stone-500)"></i>
-      <span>${esc(STATE.userName)}</span>
-      <span class="logout-btn" id="logoutBtn" title="Logout"><i class="fa-solid fa-power-off"></i></span>
-    </div>
-  `;
-  document.getElementById('companySwitcher').onchange = (e)=>{ STATE.companyId = e.target.value; renderShell(); };
-  document.getElementById('logoutBtn').onclick = doLogout;
-}
+
 
 function renderSidebar(){
   const sb = document.getElementById('sidebar');
@@ -878,48 +560,7 @@ function renderShell(){
   renderMain();
 }
 
-function renderMain(){
-  const mc = document.getElementById('mainContent');
-  const viewFns = {
-    dashboard: renderDashboard,
-    saleorders: renderSaleOrders,
-    purchaseorders: renderPurchaseOrders,
-    vendors: renderVendors,
-    components: renderComponents,
-    jobcards: renderJobCards,
-    readyfordispatch: renderReadyForDispatch,
-    machinemaster: renderMachineMaster,
-    reportCycleTime: renderCycleTimeReport,
-    reportToolBased: renderToolBasedReport,
-    reportInspection: renderInspectionSheet,
-    reportToolLife: renderToolLifeMonitoring,
-    plasticprod: renderPlasticProd,
-    outsourcepo: renderOutsourcePO,
-    rework: renderRework,
-    materialsupply: renderMaterialSupply,
-    inventory: renderInventory,
-    scrap: renderScrap,
-    returns: renderReturns,
-    assets: renderAssets,
-    invoices: renderInvoices,
-    dc: renderDC,
-    ewaybill: renderEwayBill,
-    payments: renderPayments,
-    outstanding: renderOutstanding,
-    reminders: renderReminders,
-    ledger: renderLedgerModule,
-    expenses: renderExpenses,
-    statementsummary: renderStatementSummary,
-    employees: renderEmployees,
-    attendance: renderAttendance,
-    shifts: renderShifts,
-    salary: renderSalary,
-    settings: renderSettings
-  };
-  const fn = viewFns[STATE.view] || renderDashboard;
-  mc.innerHTML = fn();
-  if(window.afterRender) { window.afterRender(); window.afterRender=null; }
-}
+
 
 function openModal(title, bodyHtml, footerHtml, size){
   document.getElementById('ppModalTitle').innerHTML = title;
@@ -938,89 +579,7 @@ function closeModal(){
 /* ==========================================================================
    DASHBOARD
    ========================================================================== */
-function renderDashboard(){
-  const c = currentCompany();
-  const isForge = c.type==='forging';
-  const jc = companyScoped(DB.jobCards||[]);
-  const pb = companyScoped(DB.plasticBatches||[]);
-  const so = companyScoped(DB.saleOrders);
-  const lowStock = companyScoped(DB.rawMaterials).filter(r=>r.currentStock<=r.reorderLevel);
-  const outstandingTotal = companyScoped(DB.customers).reduce((s,c)=>s+(c.outstanding||0),0);
-  const scrapToday = companyScoped(DB.scrapEntries).reduce((s,x)=>s+x.weightKg,0);
-  const activeEmp = companyScoped(DB.employees).filter(e=>e.status==='active').length;
-  const presentToday = companyScoped(DB.attendance).filter(a=>a.date===todayISO()||a.date==='2026-08-24').filter(a=>a.status==='present').length;
 
-  let kpis = '';
-  if(isForge){
-    const activeJC = jc.filter(j=>j.stageStatus!=='completed').length;
-    const totalQty = jc.reduce((s,j)=>s+j.qty,0);
-    kpis = `
-      <div class="kpi-card orange"><div class="lbl">Active Job Cards</div><div class="val">${activeJC}</div><div class="sub">of ${jc.length} total</div></div>
-      <div class="kpi-card blue"><div class="lbl">Open Sale Orders</div><div class="val">${so.length}</div><div class="sub">${totalQty} pcs ordered</div></div>
-      <div class="kpi-card red"><div class="lbl">Low Stock Materials</div><div class="val">${lowStock.length}</div><div class="sub">below reorder level</div></div>
-      <div class="kpi-card amber"><div class="lbl">Scrap Generated</div><div class="val">${scrapToday.toFixed(1)} Kg</div><div class="sub">all stages logged</div></div>
-      <div class="kpi-card green"><div class="lbl">Outstanding Amount</div><div class="val">${inr(outstandingTotal)}</div><div class="sub">from customers</div></div>
-      <div class="kpi-card purple"><div class="lbl">Present Today</div><div class="val">${presentToday}/${activeEmp}</div><div class="sub">employees on shift</div></div>
-    `;
-  } else {
-    const activeBatch = pb.filter(p=>p.status!=='completed').length;
-    const totalKg = pb.reduce((s,p)=>s+p.entries.reduce((a,e)=>a+e.rawMaterialKg,0),0);
-    kpis = `
-      <div class="kpi-card orange"><div class="lbl">Active Production Batches</div><div class="val">${activeBatch}</div><div class="sub">of ${pb.length} total</div></div>
-      <div class="kpi-card blue"><div class="lbl">Open Sale Orders</div><div class="val">${so.length}</div><div class="sub">across products</div></div>
-      <div class="kpi-card red"><div class="lbl">Low Stock Materials</div><div class="val">${lowStock.length}</div><div class="sub">below reorder level</div></div>
-      <div class="kpi-card amber"><div class="lbl">Raw Material Used</div><div class="val">${totalKg.toLocaleString('en-IN')} Kg</div><div class="sub">this month</div></div>
-      <div class="kpi-card green"><div class="lbl">Outstanding Amount</div><div class="val">${inr(outstandingTotal)}</div><div class="sub">from customers</div></div>
-      <div class="kpi-card purple"><div class="lbl">Present Today</div><div class="val">${presentToday}/${activeEmp}</div><div class="sub">employees on shift</div></div>
-    `;
-  }
-
-  const recentJC = isForge ? jc.slice(0,5) : [];
-  const recentPB = !isForge ? pb.slice(0,5) : [];
-
-  return `
-    <div class="page-head">
-      <div><h3>Dashboard</h3><div class="desc">${esc(c.name)} &middot; GSTIN: ${c.gstin}</div></div>
-    </div>
-    <div class="kpi-row">${kpis}</div>
-    <div class="row g-3">
-      <div class="col-lg-7">
-        <div class="card-pp">
-          <h6><i class="fa-solid fa-diagram-project"></i> ${isForge?'Job Card Progress':'Production Batch Progress'}</h6>
-          ${isForge ? renderJCMiniList(recentJC) : renderPBMiniList(recentPB)}
-        </div>
-        <div class="card-pp">
-          <h6><i class="fa-solid fa-triangle-exclamation"></i> Low Stock Alerts</h6>
-          ${lowStock.length? `
-          <table class="pp-table"><thead><tr><th>Material</th><th>Current Stock</th><th>Reorder Level</th><th>Daily Avg Use</th><th>Status</th></tr></thead>
-          <tbody>${lowStock.map(r=>`<tr class="low-stock-row"><td>${esc(r.name)}</td><td class="mono">${r.currentStock} ${r.unit}</td><td class="mono">${r.reorderLevel} ${r.unit}</td><td class="mono">${r.dailyAvg} ${r.unit}/day</td><td><span class="badge-pp badge-red">LOW STOCK</span></td></tr>`).join('')}</tbody></table>
-          ` : `<div class="empty-state"><i class="fa-solid fa-check-circle"></i>All materials above reorder level</div>`}
-        </div>
-      </div>
-      <div class="col-lg-5">
-        <div class="card-pp">
-          <h6><i class="fa-solid fa-scale-unbalanced"></i> Top Outstanding Customers</h6>
-          ${companyScoped(DB.customers).filter(c=>c.outstanding>0).sort((a,b)=>b.outstanding-a.outstanding).map(c=>`
-            <div class="d-flex justify-content-between align-items-center py-2" style="border-bottom:1px solid var(--pp-stone-100)">
-              <div><div style="font-weight:700;font-size:12.8px">${esc(c.name)}</div><div style="font-size:11px;color:var(--pp-stone-500)">${c.gstin}</div></div>
-              <div style="font-weight:800;color:var(--pp-red)">${inr(c.outstanding)}</div>
-            </div>
-          `).join('') || `<div class="empty-state"><i class="fa-solid fa-check-circle"></i>No outstanding dues</div>`}
-        </div>
-        <div class="card-pp">
-          <h6><i class="fa-solid fa-user-clock"></i> Today's Attendance Snapshot</h6>
-          ${companyScoped(DB.attendance).map(a=>{
-            const e = getEmp(a.empId); if(!e) return '';
-            return `<div class="d-flex justify-content-between align-items-center py-2" style="border-bottom:1px solid var(--pp-stone-100)">
-              <div><div style="font-weight:700;font-size:12.8px">${esc(e.name)}</div><div style="font-size:11px;color:var(--pp-stone-500)">${esc(e.designation)}</div></div>
-              <div>${a.status==='present'?`<span class="badge-pp badge-green">IN ${a.inTime||'-'}</span>`:`<span class="badge-pp badge-red">ABSENT</span>`}</div>
-            </div>`;
-          }).join('')}
-        </div>
-      </div>
-    </div>
-  `;
-}
 
 function renderJCMiniList(list){
   if(!list.length) return `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No job cards</div>`;
@@ -1050,53 +609,12 @@ function renderPBMiniList(list){
   }).join('');
 }
 
-function stageTrackHtml(jc){
-  const stages = DB.STAGES;
-  let html = '<div class="stage-track">';
-  stages.forEach((s,i)=>{
-    const st = jc.stages[s];
-    const cls = st.status==='done'?'done':(i===jc.currentStage?'active':'');
-    html += `<div class="stage-dot ${cls}" title="${s}">${st.status==='done'?'<i class=\"fa-solid fa-check\"></i>':(i+1)}</div>`;
-    if(i<stages.length-1){ html += `<div class="stage-line ${st.status==='done'?'done':''}"></div>`; }
-  });
-  html += '</div><div class="stage-labels">' + stages.map(s=>`<span style="flex:1;text-align:center">${s.split(' ')[0]}</span>`).join('') + '</div>';
-  return html;
-}
+
 
 /* ==========================================================================
    SALE ORDERS
    ========================================================================== */
-function renderSaleOrders(){
-  const list = companyScoped(DB.saleOrders);
-  return `
-    <div class="page-head">
-      <div><h3>Sale Orders</h3><div class="desc">${esc(currentCompany().name)} &middot; client purchase orders received</div></div>
-      <div class="page-head-right"><button class="btn btn-pp" id="btnNewSO"><i class="fa-solid fa-plus me-1"></i>New Sale Order</button></div>
-    </div>
-    <div class="card-pp">
-      <table class="pp-table">
-        <thead><tr><th>SO No.</th><th>Customer</th><th>Item</th><th>Qty</th><th>Rate</th><th>Order Date</th><th>Due Date</th><th>Status</th><th></th></tr></thead>
-        <tbody>
-        ${list.map(s=>{
-          const cust = getCustomer(s.customerId);
-          return `<tr>
-            <td class="mono">${s.id}</td>
-            <td>${esc(cust?cust.name:'-')}</td>
-            <td>${esc(s.item)}</td>
-            <td class="mono">${s.qty}</td>
-            <td class="mono">${inr(s.rate)}</td>
-            <td>${fmtDate(s.orderDate)}</td>
-            <td>${fmtDate(s.dueDate)}</td>
-            <td><span class="badge-pp ${s.status==='in-progress'?'badge-amber':'badge-green'}">${s.status.toUpperCase()}</span></td>
-            <td><span class="icon-btn" data-view-so="${s.id}"><i class="fa-solid fa-eye"></i></span></td>
-          </tr>`;
-        }).join('') || `<tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No sale orders yet</div></td></tr>`}
-        </tbody>
-      </table>
-    </div>
-    ${modalMount('newSOModal')}
-  `;
-}
+
 window.afterRenderQueue = window.afterRenderQueue || [];
 
 function renderPurchaseOrders(){
@@ -1136,35 +654,8 @@ function renderPurchaseOrders(){
 function modalMount(id){ return ''; }
 
 /* Event delegation for orders (SO/PO actions) handled centrally in app_init.js */
-function newSaleOrderForm(){
-  const c = currentCompany();
-  const custs = companyScoped(DB.customers);
-  return `
-    <div class="row g-3">
-      <div class="col-6"><label class="form-label">CUSTOMER</label>
-        <select class="form-select" id="soCustomer">${custs.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
-      </div>
-      <div class="col-6"><label class="form-label">ITEM</label><input class="form-control" id="soItem" placeholder="e.g. Flange Forging FL40"></div>
-      <div class="col-4"><label class="form-label">QTY (Pcs)</label><input type="number" class="form-control" id="soQty" value="100"></div>
-      <div class="col-4"><label class="form-label">RATE (₹/Pc)</label><input type="number" class="form-control" id="soRate" value="400"></div>
-      <div class="col-4"><label class="form-label">DUE DATE</label><input type="date" class="form-control" id="soDueDate" value="${todayISO()}"></div>
-    </div>
-  `;
-}
-function submitNewSO(){
-  const c = currentCompany();
-  DB.counters.so++;
-  const id = `SO-${c.code}-${1000+DB.counters.so}`;
-  DB.saleOrders.push({
-    id, companyId:c.id, customerId:document.getElementById('soCustomer').value,
-    item:document.getElementById('soItem').value||'New Item',
-    qty:Number(document.getElementById('soQty').value)||1,
-    rate:Number(document.getElementById('soRate').value)||0,
-    orderDate: todayISO(), dueDate:document.getElementById('soDueDate').value, status:'in-progress'
-  });
-  saveDB(); closeModal(); STATE.view='saleorders'; renderShell();
-  toast('Sale Order '+id+' created');
-}
+
+
 
 function newPurchaseOrderForm(preselectVendorId){
   const vends = companyScoped(DB.vendors);
@@ -1980,122 +1471,9 @@ function jobCardDetail(jcId){
   `;
 }
 
-function renderStageTab(j, stage){
-  const st = j.stages[stage];
-  const machines = companyScoped(DB.machines).filter(m=>{
-    if(stage==='Cutting') return m.type==='Cutting';
-    if(stage==='Forging') return m.type==='Forging';
-    if(stage==='Machining') return m.type==='Machining';
-    return true;
-  });
 
-  let fieldsHtml = '';
-  if(stage==='Cutting'){
-    fieldsHtml = `
-      <div class="col-3"><label class="form-label">MACHINE</label><select class="form-select form-select-sm" id="ent_machine">${machines.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
-      <div class="col-3"><label class="form-label">HOUR SLOT</label><input class="form-control form-control-sm" id="ent_hour" placeholder="08:00-09:00"></div>
-      <div class="col-2"><label class="form-label">QTY CUT (Pcs)</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="40"></div>
-      <div class="col-2"><label class="form-label">OUTER DIA (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_dia" value="40.0"></div>
-      <div class="col-2"><label class="form-label">TOTAL LENGTH (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_len" value="120.0"></div>
-      <div class="col-3"><label class="form-label">WEIGHT (Kg)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_weight" value="3.1"></div>
-      <div class="col-3"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" id="ent_operator" placeholder="Operator name"></div>
-    `;
-  } else if(stage==='Forging'){
-    fieldsHtml = `
-      <div class="col-3"><label class="form-label">MACHINE (FURNACE)</label><select class="form-select form-select-sm" id="ent_machine">${machines.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
-      <div class="col-3"><label class="form-label">HOUR SLOT</label><input class="form-control form-control-sm" id="ent_hour" placeholder="08:00-09:00"></div>
-      <div class="col-2"><label class="form-label">QTY FORGED (Pcs)</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="38"></div>
-      <div class="col-2"><label class="form-label">OUTER DIA 1 (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_dia1" value="65.0"></div>
-      <div class="col-2"><label class="form-label">OUTER DIA 2 (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_dia2" value="42.0"></div>
-      <div class="col-2"><label class="form-label">TOTAL LENGTH (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_len" value="118.0"></div>
-      <div class="col-2"><label class="form-label">STEP LENGTH (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_steplen" value="22.0"></div>
-      <div class="col-2"><label class="form-label">BORE DIA (mm)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_boredia" value="18.0"></div>
-      <div class="col-2"><label class="form-label">WEIGHT (Kg)</label><input type="number" step="0.01" class="form-control form-control-sm" id="ent_weight" value="3.4"></div>
-      <div class="col-3"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" id="ent_operator" placeholder="Operator name"></div>
-    `;
-  } else if(stage==='Machining'){
-    fieldsHtml = `
-      <div class="col-3"><label class="form-label">MACHINE (CNC/VMC)</label><select class="form-select form-select-sm" id="ent_machine">${machines.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
-      <div class="col-3"><label class="form-label">PROCESS TYPE</label>
-        <select class="form-select form-select-sm" id="ent_process"><option>CNC Polish</option><option>VMC Drilling</option><option>VMC Shape Cutting</option></select></div>
-      <div class="col-3"><label class="form-label">HOUR SLOT</label><input class="form-control form-control-sm" id="ent_hour" placeholder="08:00-09:00"></div>
-      <div class="col-2"><label class="form-label">QTY DONE (Pcs)</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="35"></div>
-      <div class="col-3"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" id="ent_operator" placeholder="Operator name"></div>
-    `;
-  } else if(stage==='Final Inspection'){
-    fieldsHtml = `
-      <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" id="ent_date" value="${todayISO()}"></div>
-      <div class="col-3"><label class="form-label">QTY CHECKED</label><input type="number" class="form-control form-control-sm" id="ent_qtychecked" value="50"></div>
-      <div class="col-2"><label class="form-label">QTY PASSED</label><input type="number" class="form-control form-control-sm" id="ent_qtypassed" value="47"></div>
-      <div class="col-2"><label class="form-label">QTY REJECTED</label><input type="number" class="form-control form-control-sm" id="ent_qtyrejected" value="3"></div>
-      <div class="col-2"><label class="form-label">INSPECTOR</label><input class="form-control form-control-sm" id="ent_inspector" placeholder="Name"></div>
-      <div class="col-12"><label class="form-label">REMARKS</label><input class="form-control form-control-sm" id="ent_remarks" placeholder="Rejection reason if any"></div>
-    `;
-  } else if(stage==='Dispatch'){
-    fieldsHtml = `
-      <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" id="ent_date" value="${todayISO()}"></div>
-      <div class="col-3"><label class="form-label">QTY DISPATCHED</label><input type="number" class="form-control form-control-sm" id="ent_qty" value="50"></div>
-      <div class="col-3"><label class="form-label">VEHICLE NO</label><input class="form-control form-control-sm" id="ent_vehicle" placeholder="TN-38-AB-1234"></div>
-      <div class="col-3"><label class="form-label">DRIVER NAME</label><input class="form-control form-control-sm" id="ent_driver" placeholder="Driver name"></div>
-    `;
-  }
 
-  const entriesHtml = renderStageEntries(j, stage, st.entries);
 
-  const canAdvance = stage!=='Dispatch';
-  const stageIdx = DB.STAGES.indexOf(stage);
-  const isCurrentOrPast = stageIdx <= j.currentStage;
-
-  return `
-    <div class="card-pp mb-3">
-      <div class="d-flex justify-content-between align-items-center mb-3">
-        <h6 class="mb-0"><i class="fa-solid fa-plus-circle"></i> Add Hourly Entry — ${stage}</h6>
-        <span class="badge-pp ${st.status==='done'?'badge-green':st.status==='in-progress'?'badge-amber':'badge-stone'}">${st.status.toUpperCase().replace('-',' ')}</span>
-      </div>
-      <div class="row g-2">${fieldsHtml}</div>
-      <div class="d-flex gap-2 mt-3">
-        <button class="btn btn-pp btn-sm" data-jc-add-entry="${j.id}" data-stage="${stage}"><i class="fa-solid fa-floppy-disk me-1"></i>Save Entry</button>
-        ${st.status!=='done' ? `<button class="btn-soft" data-jc-complete-stage="${j.id}" data-stage="${stage}"><i class="fa-solid fa-check me-1"></i>Mark Stage Complete & Move Next</button>` : ''}
-        <button class="btn-soft" data-jc-scrap="${j.id}" data-stage="${stage}"><i class="fa-solid fa-trash-can me-1"></i>Log Scrap</button>
-        ${stage==='Final Inspection' ? `<button class="btn-soft" data-jc-rework="${j.id}"><i class="fa-solid fa-arrows-rotate me-1"></i>Send to Rework</button>` : ''}
-      </div>
-    </div>
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-table-list"></i> Logged Entries — ${stage} (${st.entries.length})</h6>
-      ${entriesHtml}
-    </div>
-  `;
-}
-
-function renderStageEntries(j, stage, entries){
-  if(!entries.length) return `<div class="empty-state"><i class="fa-solid fa-clock"></i>No entries logged yet for this stage</div>`;
-  if(stage==='Cutting'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Qty</th><th>Outer Dia</th><th>Total Length</th><th>Weight</th><th>Operator</th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.outerDia} mm</td><td class="mono">${e.totalLength} mm</td><td class="mono">${e.weight} Kg</td><td>${esc(e.operator||'-')}</td></tr>`).join('')}
-    </tbody></table>`;
-  }
-  if(stage==='Forging'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Qty</th><th>OD1/OD2</th><th>Length</th><th>Step Len</th><th>Bore Dia</th><th>Weight</th><th>Operator</th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.outerDia1}/${e.outerDia2}</td><td class="mono">${e.totalLength}</td><td class="mono">${e.stepLength}</td><td class="mono">${e.boreDia}</td><td class="mono">${e.weight} Kg</td><td>${esc(e.operator||'-')}</td></tr>`).join('')}
-    </tbody></table>`;
-  }
-  if(stage==='Machining'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Hour</th><th>Machine</th><th>Process</th><th>Qty</th><th>Operator</th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.hour||'-'}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td>${esc(e.processType||'-')}</td><td class="mono">${e.qtyProduced}</td><td>${esc(e.operator||'-')}</td></tr>`).join('')}
-    </tbody></table>`;
-  }
-  if(stage==='Final Inspection'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Checked</th><th>Passed</th><th>Rejected</th><th>Inspector</th><th>Remarks</th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.qtyChecked}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${e.qtyPassed}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${e.qtyRejected}</td><td>${esc(e.inspector||'-')}</td><td>${esc(e.remarks||'-')}</td></tr>`).join('')}
-    </tbody></table>`;
-  }
-  if(stage==='Dispatch'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Qty Dispatched</th><th>Vehicle No</th><th>Driver</th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td class="mono">${e.qtyProduced}</td><td class="mono">${e.vehicleNo||'-'}</td><td>${esc(e.driverName||'-')}</td></tr>`).join('')}
-    </tbody></table>`;
-  }
-  return '';
-}
 
 function jcAddEntry(jcId, stage){
   const j = DB.jobCards.find(x=>x.id===jcId);
@@ -2215,35 +1593,9 @@ function reworkForm(jcId){
     </div>
   `;
 }
-function submitRework(jcId){
-  const c = currentCompany();
-  const j = DB.jobCards.find(x=>x.id===jcId);
-  DB.reworkEntries.push({
-    id:uid('RW'), companyId:c.id, jobCardId:jcId, stage: DB.STAGES[j.currentStage],
-    date:document.getElementById('rwDate').value, qty:Number(document.getElementById('rwQty').value)||0,
-    reason:document.getElementById('rwReason').value, action:document.getElementById('rwAction').value,
-    status:document.getElementById('rwStatus').value, reworkedBy:document.getElementById('rwBy').value
-  });
-  saveDB(); closeModal(); renderShell();
-  toast('Rework logged for '+jcId);
-}
 
-function renderRework(){
-  const list = companyScoped(DB.reworkEntries).sort((a,b)=>b.date.localeCompare(a.date));
-  return `
-    <div class="page-head"><div><h3>Rework History</h3><div class="desc">${esc(currentCompany().name)} &middot; rejected pieces sent back for correction</div></div></div>
-    <div class="card-pp">
-      <table class="pp-table">
-        <thead><tr><th>Date</th><th>Job Card</th><th>Stage</th><th>Qty</th><th>Reason</th><th>Action Taken</th><th>Reworked By</th><th>Status</th></tr></thead>
-        <tbody>${list.map(r=>`<tr>
-          <td>${fmtDate(r.date)}</td><td class="mono">${r.jobCardId}</td><td>${r.stage}</td><td class="mono">${r.qty}</td>
-          <td>${esc(r.reason)}</td><td>${esc(r.action)}</td><td>${esc(r.reworkedBy)}</td>
-          <td><span class="badge-pp ${r.status==='completed'?'badge-green':'badge-amber'}">${r.status.toUpperCase()}</span></td>
-        </tr>`).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No rework entries</div></td></tr>`}</tbody>
-      </table>
-    </div>
-  `;
-}
+
+
 
 function renderScrap(){
   const list = companyScoped(DB.scrapEntries).sort((a,b)=>b.date.localeCompare(a.date));
@@ -2366,28 +1718,7 @@ function renderPBMoldingTab(p){
     </div>
   `;
 }
-function renderPBFinishingTab(p){
-  const machines = companyScoped(DB.machines).filter(m=>m.type==='Finishing');
-  return `
-    <div class="card-pp mb-3">
-      <h6><i class="fa-solid fa-plus-circle"></i> Add Finishing Entry</h6>
-      <div class="row g-2">
-        <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" id="pb_fdate" value="${todayISO()}"></div>
-        <div class="col-3"><label class="form-label">MACHINE / LINE</label><select class="form-select form-select-sm" id="pb_fmachine">${machines.map(m=>`<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
-        <div class="col-3"><label class="form-label">QTY FINISHED OK</label><input type="number" class="form-control form-control-sm" id="pb_finished" value="470"></div>
-        <div class="col-3"><label class="form-label">QTY REJECTED</label><input type="number" class="form-control form-control-sm" id="pb_rejected" value="10"></div>
-        <div class="col-4"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" id="pb_foperator" placeholder="Operator name"></div>
-      </div>
-      <button class="btn btn-pp btn-sm mt-3" data-pb-add-finishing="${p.id}"><i class="fa-solid fa-floppy-disk me-1"></i>Save Entry</button>
-    </div>
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-table-list"></i> Finishing Entries (${p.finishingEntries.length})</h6>
-      ${p.finishingEntries.length ? `<table class="pp-table"><thead><tr><th>Date</th><th>Machine/Line</th><th>Finished OK</th><th>Rejected</th><th>Operator</th></tr></thead><tbody>
-      ${p.finishingEntries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td>${getMachine(e.machineId)?.name||'-'}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${e.qtyFinished}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${e.qtyRejected}</td><td>${esc(e.operator)}</td></tr>`).join('')}
-      </tbody></table>` : `<div class="empty-state"><i class="fa-solid fa-clock"></i>No finishing entries yet</div>`}
-    </div>
-  `;
-}
+
 
 function pbAddMolding(pbId){
   const p = DB.plasticBatches.find(x=>x.id===pbId);
@@ -2894,31 +2225,7 @@ function submitNewAssetCategory(){
 /* ==========================================================================
    ACCOUNTS: INVOICES / DELIVERY CHALLAN / E-WAY BILL / PAYMENTS / OUTSTANDING
    ========================================================================== */
-function renderInvoices(){
-  const list = companyScoped(DB.invoices);
-  return `
-    <div class="page-head">
-      <div><h3>Invoices</h3><div class="desc">${esc(currentCompany().name)} &middot; GSTIN: ${currentCompany().gstin}</div></div>
-      <div class="page-head-right"><button class="btn btn-pp" id="btnNewInvoice"><i class="fa-solid fa-plus me-1"></i>Generate Invoice</button></div>
-    </div>
-    <div class="card-pp">
-      <table class="pp-table">
-        <thead><tr><th>Invoice No.</th><th>Customer</th><th>Item</th><th>Qty</th><th>Amount</th><th>GST</th><th>Total</th><th>Paid</th><th>Status</th><th></th></tr></thead>
-        <tbody>${list.map(inv=>{
-          const cust = getCustomer(inv.customerId);
-          const statusBadge = {paid:'badge-green','partial-paid':'badge-amber',unpaid:'badge-red'}[inv.status]||'badge-stone';
-          return `<tr>
-            <td class="mono">${inv.id}</td><td>${esc(cust?cust.name:'-')}</td><td>${esc(inv.item)}</td><td class="mono">${inv.qty}</td>
-            <td class="mono">${inr(inv.amount)}</td><td class="mono">${inr(inv.gst)}</td><td class="mono" style="font-weight:700">${inr(inv.total)}</td>
-            <td class="mono">${inr(inv.paidAmount)}</td>
-            <td><span class="badge-pp ${statusBadge}">${inv.status.replace('-',' ').toUpperCase()}</span></td>
-            <td><span class="icon-btn" data-view-invoice="${inv.id}" title="View / Print"><i class="fa-solid fa-print"></i></span></td>
-          </tr>`;
-        }).join('') || `<tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No invoices generated yet</div></td></tr>`}</tbody>
-      </table>
-    </div>
-  `;
-}
+
 function newInvoiceForm(){
   const c = currentCompany();
   const sos = companyScoped(DB.saleOrders);
@@ -3067,17 +2374,7 @@ function renderPayments(){
     </table></div>
   `;
 }
-function newPaymentForm(){
-  const invs = companyScoped(DB.invoices).filter(i=>i.status!=='paid');
-  return `
-    <div class="row g-3">
-      <div class="col-12"><label class="form-label">INVOICE</label><select class="form-select" id="payInvoice">${invs.map(i=>`<option value="${i.id}">${i.id} — Balance ${inr(i.total-i.paidAmount)}</option>`).join('')}</select></div>
-      <div class="col-6"><label class="form-label">AMOUNT (₹)</label><input type="number" class="form-control" id="payAmount" value="10000"></div>
-      <div class="col-6"><label class="form-label">MODE</label><select class="form-select" id="payMode"><option>NEFT</option><option>UPI</option><option>Cash</option><option>Cheque</option></select></div>
-      <div class="col-12"><label class="form-label">REFERENCE NO.</label><input class="form-control" id="payRef" placeholder="Transaction reference"></div>
-    </div>
-  `;
-}
+
 function submitNewPayment(){
   const c = currentCompany();
   const invId = document.getElementById('payInvoice').value;
@@ -3587,88 +2884,12 @@ document.addEventListener('change', function(ev){
 /* ==========================================================================
    HRMS: EMPLOYEES / GEO-ATTENDANCE / SHIFT & OT / SALARY SLIPS
    ========================================================================== */
-function renderEmployees(){
-  const list = companyScoped(DB.employees);
-  return `
-    <div class="page-head">
-      <div><h3>Employees</h3><div class="desc">${esc(currentCompany().name)} &middot; ${list.length} employees</div></div>
-      <div class="page-head-right"><button class="btn btn-pp" id="btnNewEmp"><i class="fa-solid fa-plus me-1"></i>Add Employee</button></div>
-    </div>
-    <div class="card-pp"><table class="pp-table">
-      <thead><tr><th>Emp ID</th><th>Name</th><th>Department</th><th>Designation</th><th>Shift</th><th>DOJ</th><th>Salary</th><th>Status</th></tr></thead>
-      <tbody>${list.map(e=>{
-        const sh = DB.shiftPatterns.find(s=>s.id===e.shiftId);
-        return `<tr>
-          <td class="mono">${e.id}</td><td>${esc(e.name)}</td><td>${esc(e.dept)}</td><td>${esc(e.designation)}</td>
-          <td>${sh?esc(sh.name):'-'}</td><td>${fmtDate(e.doj)}</td><td class="mono">${inr(e.salary)}</td>
-          <td><span class="badge-pp badge-green">${e.status.toUpperCase()}</span></td>
-        </tr>`;
-      }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No employees added</div></td></tr>`}</tbody>
-    </table></div>
-  `;
-}
-function newEmpForm(){
-  const shifts = companyScoped(DB.shiftPatterns);
-  return `
-    <div class="row g-3">
-      <div class="col-6"><label class="form-label">NAME</label><input class="form-control" id="empName" placeholder="Employee name"></div>
-      <div class="col-6"><label class="form-label">DEPARTMENT</label><select class="form-select" id="empDept">${DB.departments.map(d=>`<option>${d}</option>`).join('')}</select></div>
-      <div class="col-6"><label class="form-label">DESIGNATION</label><input class="form-control" id="empDesig" placeholder="e.g. CNC Operator"></div>
-      <div class="col-6"><label class="form-label">SHIFT</label><select class="form-select" id="empShift">${shifts.map(s=>`<option value="${s.id}">${s.name} (${s.startTime}-${s.endTime})</option>`).join('')}</select></div>
-      <div class="col-6"><label class="form-label">PHONE</label><input class="form-control" id="empPhone" placeholder="98430XXXXX"></div>
-      <div class="col-6"><label class="form-label">MONTHLY SALARY (₹)</label><input type="number" class="form-control" id="empSalary" value="18000"></div>
-    </div>
-  `;
-}
-function submitNewEmp(){
-  const c = currentCompany();
-  const existing = companyScoped(DB.employees).length;
-  DB.employees.push({ id:`EMP${String(DB.employees.length+1).padStart(3,'0')}`, companyId:c.id, name:document.getElementById('empName').value||'New Employee',
-    dept:document.getElementById('empDept').value, designation:document.getElementById('empDesig').value, shiftId:document.getElementById('empShift').value,
-    phone:document.getElementById('empPhone').value, doj:todayISO(), salary:Number(document.getElementById('empSalary').value)||0, status:'active', geoLock:true });
-  saveDB(); closeModal(); STATE.view='employees'; renderShell();
-  toast('Employee added');
-}
 
-function renderAttendance(){
-  const list = companyScoped(DB.attendance).filter(a=>a.date==='2026-08-24');
-  const emps = companyScoped(DB.employees);
-  const present = list.filter(a=>a.status==='present').length;
-  return `
-    <div class="page-head">
-      <div><h3>Attendance</h3><div class="desc">${esc(currentCompany().name)} &middot; Web-based Geo-location Clock In/Out (no mobile app)</div></div>
-      <div class="page-head-right"><button class="btn btn-pp" id="btnClockIn"><i class="fa-solid fa-location-dot me-1"></i>Simulate Web Clock-In</button></div>
-    </div>
-    <div class="kpi-row">
-      <div class="kpi-card green"><div class="lbl">Present Today</div><div class="val">${present}</div><div class="sub">of ${emps.length} employees</div></div>
-      <div class="kpi-card red"><div class="lbl">Absent Today</div><div class="val">${list.filter(a=>a.status==='absent').length}</div></div>
-      <div class="kpi-card amber"><div class="lbl">Total OT Hours</div><div class="val">${list.reduce((s,a)=>s+(a.otHours||0),0).toFixed(1)}</div><div class="sub">beyond ${currentCompany().shiftHours}hr shift</div></div>
-    </div>
-    <div class="card-pp">
-      <table class="pp-table">
-        <thead><tr><th>Employee</th><th>Date</th><th>In Time</th><th>Out Time</th><th>Hours Worked</th><th>OT Hours</th><th>Geo Verified</th><th>Status</th></tr></thead>
-        <tbody>${list.map(a=>{
-          const e = getEmp(a.empId); if(!e) return '';
-          return `<tr>
-            <td>${esc(e.name)}</td><td>${fmtDate(a.date)}</td><td class="mono">${a.inTime||'-'}</td><td class="mono">${a.outTime||'-'}</td>
-            <td class="mono">${a.hoursWorked||0} hrs</td><td class="mono" style="color:${a.otHours?'var(--pp-amber)':'inherit'};font-weight:${a.otHours?'700':'400'}">${a.otHours||0} hrs</td>
-            <td>${a.geoVerified?'<i class="fa-solid fa-location-check" style="color:var(--pp-green)"></i> Verified':'<i class="fa-solid fa-location-xmark" style="color:var(--pp-stone-400)"></i> -'}</td>
-            <td><span class="badge-pp ${a.status==='present'?'badge-green':'badge-red'}">${a.status.toUpperCase()}</span></td>
-          </tr>`;
-        }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No attendance records for today</div></td></tr>`}</tbody>
-      </table>
-    </div>
-  `;
-}
-function simulateClockIn(){
-  const c = currentCompany();
-  const emps = companyScoped(DB.employees).filter(e=>!DB.attendance.find(a=>a.empId===e.id && a.date==='2026-08-24'));
-  if(!emps.length){ toast('All employees already clocked in today'); return; }
-  const e = emps[0];
-  DB.attendance.push({ id:uid('ATT'), empId:e.id, companyId:c.id, date:'2026-08-24', inTime: new Date().toTimeString().slice(0,5), outTime:null, hoursWorked:0, otHours:0, status:'present', geoLat:11.0168, geoLng:76.9558, geoVerified:true });
-  saveDB(); renderShell();
-  toast(e.name+' clocked in via Web Geo-location — verified');
-}
+
+
+
+
+
 
 function renderShifts(){
   const shifts = companyScoped(DB.shiftPatterns);
@@ -3760,26 +2981,7 @@ function submitGenSalary(){
   toast('Salary slip generated for '+e.name);
 }
 
-function renderSettings(){
-  const c = currentCompany();
-  return `
-    <div class="page-head"><div><h3>Company Settings</h3><div class="desc">Profile for ${esc(c.name)}</div></div></div>
-    <div class="card-pp">
-      <div class="row g-3">
-        <div class="col-6"><label class="form-label">COMPANY NAME</label><input class="form-control" value="${esc(c.name)}" disabled></div>
-        <div class="col-6"><label class="form-label">GSTIN</label><input class="form-control mono" value="${c.gstin}" disabled></div>
-        <div class="col-6"><label class="form-label">ADDRESS</label><input class="form-control" value="${esc(c.address)}" disabled></div>
-        <div class="col-3"><label class="form-label">PHONE</label><input class="form-control" value="${c.phone}" disabled></div>
-        <div class="col-3"><label class="form-label">EMAIL</label><input class="form-control" value="${c.email}" disabled></div>
-      </div>
-    </div>
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-database"></i> Demo Data Controls</h6>
-      <p style="font-size:12.5px;color:var(--pp-stone-500)">This is an HTML demo. All data is stored in your browser's localStorage. Use reset if data gets messy while testing.</p>
-      <button class="btn-soft" id="btnResetDemo"><i class="fa-solid fa-arrows-rotate me-1"></i>Reset Demo Data</button>
-    </div>
-  `;
-}
+
 
 /* ==========================================================================
    GLOBAL EVENT DELEGATION (data-* attributes) + INIT
@@ -4234,72 +3436,7 @@ function paymentsForSO(soId){
   return DB.paymentReceipts.filter(p=>invIds.includes(p.invoiceId));
 }
 
-function soDetail(soId){
-  const s = DB.saleOrders.find(x=>x.id===soId);
-  if(!s) return `<div class="empty-state">Sale Order not found</div>`;
-  const cust = getCustomer(s.customerId);
-  const invs = invoicesForSO(soId);
-  const pays = paymentsForSO(soId);
-  const orderValue = s.qty * s.rate;
-  const invoicedQty = invs.reduce((sum,i)=>sum+i.qty,0);
-  const invoicedValue = invs.reduce((sum,i)=>sum+i.total,0);
-  const balanceQty = Math.max(0, s.qty - invoicedQty);
-  const paidValue = pays.reduce((sum,p)=>sum+p.amount,0);
 
-  const c = currentCompany();
-  const jc = c.type==='forging' ? DB.jobCards.find(j=>j.soId===soId) : null;
-  const pb = c.type==='plastic' ? DB.plasticBatches.find(p=>p.soId===soId) : null;
-
-  return `
-    <div class="d-flex justify-content-between flex-wrap mb-3">
-      <div>
-        <h5 style="font-weight:800;margin-bottom:2px">${s.id} <span class="badge-pp ${s.priority==='high'?'badge-red':'badge-stone'} ms-1">${(s.priority||'medium').toUpperCase()} PRIORITY</span>
-        <span class="badge-pp ${s.status==='in-progress'?'badge-amber':'badge-green'} ms-1">${s.status.toUpperCase()}</span></h5>
-        <div style="font-size:12.5px;color:var(--pp-stone-500)">
-          Customer: <span class="icon-btn" style="width:auto;padding:2px 8px;display:inline-flex" data-customer-detail="${cust?.id}">${esc(cust?cust.name:'-')} <i class="fa-solid fa-up-right-from-square ms-1" style="font-size:9px"></i></span>
-          ${s.clientPO?` &middot; Client PO: <span class="mono">${esc(s.clientPO)}</span>`:''}
-        </div>
-      </div>
-    </div>
-    <div class="kpi-row">
-      <div class="kpi-card blue"><div class="lbl">Order Qty / Value</div><div class="val">${s.qty} pcs</div><div class="sub">${inr(orderValue)}</div></div>
-      <div class="kpi-card orange"><div class="lbl">Invoiced</div><div class="val">${invoicedQty} pcs</div><div class="sub">${inr(invoicedValue)}</div></div>
-      <div class="kpi-card amber"><div class="lbl">Balance Qty</div><div class="val">${balanceQty} pcs</div></div>
-      <div class="kpi-card green"><div class="lbl">Payment Received</div><div class="val">${inr(paidValue)}</div></div>
-    </div>
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-circle-info"></i> Order Details</h6>
-      <div class="row g-2" style="font-size:12.8px">
-        <div class="col-6"><b>Item:</b> ${esc(s.item)}</div>
-        <div class="col-3"><b>HSN Code:</b> ${esc(s.hsn||'-')}</div>
-        <div class="col-3"><b>Rate:</b> ${inr(s.rate)}/pc</div>
-        <div class="col-6"><b>Drawing/Spec No.:</b> ${esc(s.drawingNo||'-')}</div>
-        <div class="col-3"><b>Order Date:</b> ${fmtDate(s.orderDate)}</div>
-        <div class="col-3"><b>Due Date:</b> ${fmtDate(s.dueDate)}</div>
-        <div class="col-4"><b>Payment Terms:</b> ${esc(s.paymentTerms||'-')}</div>
-        <div class="col-4"><b>Delivery Terms:</b> ${esc(s.deliveryTerms||'-')}</div>
-        <div class="col-4"><b>Advance Received:</b> ${inr(s.advanceReceived||0)}</div>
-        <div class="col-4"><b>Reminder Date:</b> ${s.reminderDate?fmtDate(s.reminderDate):'-'} ${s.reminderDate && s.reminderDate<=todayISO() && s.status!=='completed' ? '<span class="badge-pp badge-red ms-1">DUE</span>' : ''}</div>
-        ${s.instructions?`<div class="col-12"><b>Special Instructions:</b> ${esc(s.instructions)}</div>`:''}
-      </div>
-    </div>
-    ${jc ? `<div class="card-pp"><h6><i class="fa-solid fa-diagram-project"></i> Linked Job Card — ${jc.id}</h6>${stageTrackHtml(jc)}</div>` : ''}
-    ${pb ? `<div class="card-pp"><h6><i class="fa-solid fa-industry"></i> Linked Production Batch — ${pb.id}</h6>${renderPBMiniList([pb])}</div>` : ''}
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-file-invoice"></i> Invoices</h6>
-      ${invs.length ? `<table class="pp-table"><thead><tr><th>Invoice No.</th><th>Date</th><th>Qty</th><th>Total</th><th>Status</th></tr></thead><tbody>
-        ${invs.map(i=>`<tr><td class="mono">${esc(i.billNo||i.id)}</td><td>${fmtDate(i.date)}</td><td class="mono">${i.qty}</td><td class="mono">${inr(i.total)}</td>
-          <td><span class="badge-pp ${i.status==='paid'?'badge-green':i.status==='partial-paid'?'badge-amber':'badge-red'}">${i.status.replace('-',' ').toUpperCase()}</span></td></tr>`).join('')}
-      </tbody></table>` : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No invoices generated for this order yet</div>`}
-    </div>
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-money-check-dollar"></i> Payments Received</h6>
-      ${pays.length ? `<table class="pp-table"><thead><tr><th>Receipt No.</th><th>Amount</th><th>Mode</th><th>Date</th></tr></thead><tbody>
-        ${pays.map(p=>`<tr><td class="mono">${p.id}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${inr(p.amount)}</td><td><span class="badge-pp badge-blue">${p.mode}</span></td><td>${fmtDate(p.date)}</td></tr>`).join('')}
-      </tbody></table>` : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No payments received yet</div>`}
-    </div>
-  `;
-}
 
 /* ==========================================================================
    EMPLOYEE — BANK DETAILS + MULTI ATTACHMENT UPLOAD/DOWNLOAD (overrides part10)
@@ -4741,71 +3878,7 @@ function renderInvoices(){
   `;
 }
 
-function downloadInvoicePDF(invId){
-  const inv = DB.invoices.find(i=>i.id===invId);
-  const c = getCompany(inv.companyId);
-  const cust = getCustomer(inv.customerId);
-  if(!window.jspdf){ toast('PDF library not loaded'); return; }
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit:'pt', format:'a4' });
-  const pageW = doc.internal.pageSize.getWidth();
 
-  doc.setFontSize(16); doc.setFont(undefined,'bold');
-  doc.text(c.name, 40, 50);
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text(c.address, 40, 66);
-  doc.text('GSTIN: '+c.gstin+'   Phone: '+c.phone, 40, 80);
-
-  doc.setFontSize(14); doc.setFont(undefined,'bold');
-  doc.text('TAX INVOICE', pageW-40, 50, {align:'right'});
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text('Invoice No: '+(inv.billNo||inv.id), pageW-40, 66, {align:'right'});
-  doc.text('Date: '+fmtDate(inv.date), pageW-40, 80, {align:'right'});
-
-  doc.setDrawColor(230); doc.line(40,96,pageW-40,96);
-
-  doc.setFont(undefined,'bold'); doc.text('Bill To:', 40, 116);
-  doc.setFont(undefined,'normal');
-  doc.text(cust ? cust.name : '-', 40, 130);
-  doc.text('GSTIN: '+(cust?cust.gstin:'-'), 40, 144);
-  if(cust && cust.address) doc.text(doc.splitTextToSize(cust.address, 250), 40, 158);
-
-  let y = 190;
-  doc.setFillColor(245,245,244);
-  doc.rect(40, y-14, pageW-80, 20, 'F');
-  doc.setFont(undefined,'bold'); doc.setFontSize(9);
-  doc.text('Item', 48, y);
-  doc.text('Qty', pageW-260, y);
-  doc.text('Rate', pageW-180, y);
-  doc.text('Amount', pageW-80, y, {align:'right'});
-
-  y += 24;
-  doc.setFont(undefined,'normal');
-  doc.text(inv.item, 48, y);
-  doc.text(String(inv.qty), pageW-260, y);
-  doc.text(inr(inv.rate), pageW-180, y);
-  doc.text(inr(inv.amount), pageW-80, y, {align:'right'});
-
-  y += 30;
-  doc.line(40,y,pageW-40,y);
-  y += 20;
-  doc.text('Subtotal', pageW-180, y); doc.text(inr(inv.amount), pageW-80, y, {align:'right'}); y+=16;
-  doc.text('GST', pageW-180, y); doc.text(inr(inv.gst), pageW-80, y, {align:'right'}); y+=16;
-  doc.setFont(undefined,'bold'); doc.setFontSize(11);
-  doc.text('Total', pageW-180, y); doc.text(inr(inv.total), pageW-80, y, {align:'right'}); y+=18;
-  doc.setFontSize(9); doc.setFont(undefined,'normal'); doc.setTextColor(22,163,74);
-  doc.text('Paid', pageW-180, y); doc.text(inr(inv.paidAmount), pageW-80, y, {align:'right'}); y+=16;
-  doc.setTextColor(220,38,38);
-  doc.text('Balance Due', pageW-180, y); doc.text(inr(inv.total-inv.paidAmount), pageW-80, y, {align:'right'});
-  doc.setTextColor(0,0,0);
-
-  y += 50;
-  doc.setFontSize(8); doc.setTextColor(140,130,120);
-  doc.text('This is a system generated invoice from Turbo Group ERP.', 40, y);
-
-  doc.save(inv.id+'.pdf');
-  toast('Invoice '+inv.id+' downloaded');
-}
 
 function newPaymentForm(){
   const invs = companyScoped(DB.invoices).filter(i=>i.status!=='paid');
@@ -5080,105 +4153,7 @@ function soDetail(soId){
   `;
 }
 
-function downloadSalesOrderPDF(soId){
-  const s = DB.saleOrders.find(x=>x.id===soId);
-  if(!s) return;
-  const c = getCompany(s.companyId);
-  const cust = getCustomer(s.customerId);
-  if(!window.jspdf){ toast('PDF library not loaded'); return; }
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit:'pt', format:'a4' });
-  const pageW = doc.internal.pageSize.getWidth();
 
-  doc.setFontSize(16); doc.setFont(undefined,'bold');
-  doc.text(c.name, 40, 50);
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text(c.address, 40, 66);
-  doc.text('GSTIN: '+c.gstin+'   Phone: '+c.phone, 40, 80);
-
-  doc.setFontSize(14); doc.setFont(undefined,'bold');
-  doc.text('SALE ORDER', pageW-40, 50, {align:'right'});
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text('SO No: '+s.id, pageW-40, 66, {align:'right'});
-  doc.text('Order Date: '+fmtDate(s.orderDate), pageW-40, 80, {align:'right'});
-  if(s.clientPO) doc.text('Client PO: '+s.clientPO, pageW-40, 94, {align:'right'});
-
-  doc.setDrawColor(230); doc.line(40,106,pageW-40,106);
-
-  doc.setFont(undefined,'bold'); doc.text('Customer:', 40, 126);
-  doc.setFont(undefined,'normal');
-  doc.text(cust ? cust.name : '-', 40, 140);
-  doc.text('GSTIN: '+(cust && cust.gstin ? cust.gstin : '-'), 40, 154);
-  if(cust && cust.address) doc.text(doc.splitTextToSize(cust.address, 240), 40, 168);
-
-  doc.setFont(undefined,'bold'); doc.text('Delivery Due:', pageW-200, 126);
-  doc.setFont(undefined,'normal');
-  doc.text(fmtDate(s.dueDate), pageW-200, 140);
-  doc.text('Priority: '+(s.priority||'medium').toUpperCase(), pageW-200, 154);
-
-  let y = 210;
-  doc.setFillColor(245,245,244);
-  doc.rect(40, y-14, pageW-80, 20, 'F');
-  doc.setFont(undefined,'bold'); doc.setFontSize(9);
-  doc.text('Item', 48, y);
-  doc.text('HSN', pageW-300, y);
-  doc.text('Qty', pageW-220, y);
-  doc.text('Rate', pageW-150, y);
-  doc.text('Amount', pageW-80, y, {align:'right'});
-
-  y += 24;
-  doc.setFont(undefined,'normal');
-  const itemLines = doc.splitTextToSize(s.item, 200);
-  doc.text(itemLines, 48, y);
-  doc.text(s.hsn || '-', pageW-300, y);
-  doc.text(String(s.qty), pageW-220, y);
-  doc.text(inr(s.rate), pageW-150, y);
-  const orderAmount = s.qty*s.rate;
-  doc.text(inr(orderAmount), pageW-80, y, {align:'right'});
-  y += Math.max(18, itemLines.length*14);
-
-  if(s.drawingNo){
-    doc.setFontSize(8); doc.setTextColor(120,110,100);
-    doc.text('Drawing/Spec Ref: '+s.drawingNo, 48, y);
-    doc.setTextColor(0,0,0); doc.setFontSize(9);
-    y += 14;
-  }
-
-  y += 16;
-  doc.line(40,y,pageW-40,y);
-  y += 20;
-  const gstPct = s.gstPct || 18;
-  const gstAmt = Math.round(orderAmount*gstPct/100);
-  doc.text('Subtotal', pageW-180, y); doc.text(inr(orderAmount), pageW-80, y, {align:'right'}); y+=16;
-  doc.text('GST ('+gstPct+'%)', pageW-180, y); doc.text(inr(gstAmt), pageW-80, y, {align:'right'}); y+=16;
-  doc.setFont(undefined,'bold'); doc.setFontSize(11);
-  doc.text('Order Value', pageW-180, y); doc.text(inr(orderAmount+gstAmt), pageW-80, y, {align:'right'}); y+=18;
-
-  if(s.advanceReceived){
-    doc.setFontSize(9); doc.setFont(undefined,'normal'); doc.setTextColor(22,163,74);
-    doc.text('Advance Received', pageW-180, y); doc.text(inr(s.advanceReceived), pageW-80, y, {align:'right'});
-    doc.setTextColor(0,0,0);
-    y += 16;
-  }
-
-  y += 26;
-  doc.setFontSize(9); doc.setFont(undefined,'bold'); doc.text('Terms:', 40, y); y+=14;
-  doc.setFont(undefined,'normal');
-  doc.text('Payment Terms: '+(s.paymentTerms||'-'), 40, y); y+=14;
-  doc.text('Delivery Terms: '+(s.deliveryTerms||'-'), 40, y); y+=14;
-  if(s.instructions){
-    doc.text('Special Instructions:', 40, y); y+=14;
-    const lines = doc.splitTextToSize(s.instructions, pageW-80);
-    doc.text(lines, 40, y); y += lines.length*13;
-  }
-
-  y += 30;
-  doc.setFontSize(8); doc.setTextColor(140,130,120);
-  doc.text('This is a system generated Sale Order from Turbo Group ERP.', 40, y);
-
-  doc.save(s.id+'.pdf');
-  toast('Sale Order '+s.id+' downloaded');
-}
 
 document.addEventListener('click', function(ev){
   const downloadSOBtn = ev.target.closest('[data-download-so]');
@@ -5204,173 +4179,9 @@ function downloadBlob(filename, blob){
   setTimeout(()=>URL.revokeObjectURL(url), 1000);
 }
 
-function downloadInvoicePDF(invId){
-  const inv = DB.invoices.find(i=>i.id===invId);
-  const c = getCompany(inv.companyId);
-  const cust = getCustomer(inv.customerId);
-  if(!window.jspdf){ toast('PDF library not loaded — check your internet connection'); return; }
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit:'pt', format:'a4' });
-  const pageW = doc.internal.pageSize.getWidth();
 
-  doc.setFontSize(16); doc.setFont(undefined,'bold');
-  doc.text(c.name, 40, 50);
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text(c.address, 40, 66);
-  doc.text('GSTIN: '+c.gstin+'   Phone: '+c.phone, 40, 80);
 
-  doc.setFontSize(14); doc.setFont(undefined,'bold');
-  doc.text('TAX INVOICE', pageW-40, 50, {align:'right'});
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text('Invoice No: '+(inv.billNo||inv.id), pageW-40, 66, {align:'right'});
-  doc.text('Date: '+fmtDate(inv.date), pageW-40, 80, {align:'right'});
 
-  doc.setDrawColor(230); doc.line(40,96,pageW-40,96);
-
-  doc.setFont(undefined,'bold'); doc.text('Bill To:', 40, 116);
-  doc.setFont(undefined,'normal');
-  doc.text(cust ? cust.name : '-', 40, 130);
-  doc.text('GSTIN: '+(cust?cust.gstin:'-'), 40, 144);
-  if(cust && cust.address) doc.text(doc.splitTextToSize(cust.address, 250), 40, 158);
-
-  let y = 190;
-  doc.setFillColor(245,245,244);
-  doc.rect(40, y-14, pageW-80, 20, 'F');
-  doc.setFont(undefined,'bold'); doc.setFontSize(9);
-  doc.text('Item', 48, y);
-  doc.text('Qty', pageW-260, y);
-  doc.text('Rate', pageW-180, y);
-  doc.text('Amount', pageW-80, y, {align:'right'});
-
-  y += 24;
-  doc.setFont(undefined,'normal');
-  doc.text(inv.item, 48, y);
-  doc.text(String(inv.qty), pageW-260, y);
-  doc.text(inr(inv.rate), pageW-180, y);
-  doc.text(inr(inv.amount), pageW-80, y, {align:'right'});
-
-  y += 30;
-  doc.line(40,y,pageW-40,y);
-  y += 20;
-  doc.text('Subtotal', pageW-180, y); doc.text(inr(inv.amount), pageW-80, y, {align:'right'}); y+=16;
-  doc.text('GST', pageW-180, y); doc.text(inr(inv.gst), pageW-80, y, {align:'right'}); y+=16;
-  doc.setFont(undefined,'bold'); doc.setFontSize(11);
-  doc.text('Total', pageW-180, y); doc.text(inr(inv.total), pageW-80, y, {align:'right'}); y+=18;
-  doc.setFontSize(9); doc.setFont(undefined,'normal'); doc.setTextColor(22,163,74);
-  doc.text('Paid', pageW-180, y); doc.text(inr(inv.paidAmount), pageW-80, y, {align:'right'}); y+=16;
-  doc.setTextColor(220,38,38);
-  doc.text('Balance Due', pageW-180, y); doc.text(inr(inv.total-inv.paidAmount), pageW-80, y, {align:'right'});
-  doc.setTextColor(0,0,0);
-
-  y += 50;
-  doc.setFontSize(8); doc.setTextColor(140,130,120);
-  doc.text('This is a system generated invoice from Turbo Group ERP.', 40, y);
-
-  const blob = doc.output('blob');
-  downloadBlob((inv.billNo||inv.id)+'.pdf', blob);
-  toast('Invoice '+inv.id+' downloaded');
-}
-
-function downloadSalesOrderPDF(soId){
-  const s = DB.saleOrders.find(x=>x.id===soId);
-  if(!s) return;
-  const c = getCompany(s.companyId);
-  const cust = getCustomer(s.customerId);
-  if(!window.jspdf){ toast('PDF library not loaded — check your internet connection'); return; }
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ unit:'pt', format:'a4' });
-  const pageW = doc.internal.pageSize.getWidth();
-
-  doc.setFontSize(16); doc.setFont(undefined,'bold');
-  doc.text(c.name, 40, 50);
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text(c.address, 40, 66);
-  doc.text('GSTIN: '+c.gstin+'   Phone: '+c.phone, 40, 80);
-
-  doc.setFontSize(14); doc.setFont(undefined,'bold');
-  doc.text('SALE ORDER', pageW-40, 50, {align:'right'});
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text('SO No: '+s.id, pageW-40, 66, {align:'right'});
-  doc.text('Order Date: '+fmtDate(s.orderDate), pageW-40, 80, {align:'right'});
-  if(s.clientPO) doc.text('Client PO: '+s.clientPO, pageW-40, 94, {align:'right'});
-
-  doc.setDrawColor(230); doc.line(40,106,pageW-40,106);
-
-  doc.setFont(undefined,'bold'); doc.text('Customer:', 40, 126);
-  doc.setFont(undefined,'normal');
-  doc.text(cust ? cust.name : '-', 40, 140);
-  doc.text('GSTIN: '+(cust && cust.gstin ? cust.gstin : '-'), 40, 154);
-  if(cust && cust.address) doc.text(doc.splitTextToSize(cust.address, 240), 40, 168);
-
-  doc.setFont(undefined,'bold'); doc.text('Delivery Due:', pageW-200, 126);
-  doc.setFont(undefined,'normal');
-  doc.text(fmtDate(s.dueDate), pageW-200, 140);
-  doc.text('Priority: '+(s.priority||'medium').toUpperCase(), pageW-200, 154);
-
-  let y = 210;
-  doc.setFillColor(245,245,244);
-  doc.rect(40, y-14, pageW-80, 20, 'F');
-  doc.setFont(undefined,'bold'); doc.setFontSize(9);
-  doc.text('Item', 48, y);
-  doc.text('HSN', pageW-300, y);
-  doc.text('Qty', pageW-220, y);
-  doc.text('Rate', pageW-150, y);
-  doc.text('Amount', pageW-80, y, {align:'right'});
-
-  y += 24;
-  doc.setFont(undefined,'normal');
-  const itemLines = doc.splitTextToSize(s.item, 200);
-  doc.text(itemLines, 48, y);
-  doc.text(s.hsn || '-', pageW-300, y);
-  doc.text(String(s.qty), pageW-220, y);
-  doc.text(inr(s.rate), pageW-150, y);
-  const orderAmount = s.qty*s.rate;
-  doc.text(inr(orderAmount), pageW-80, y, {align:'right'});
-  y += Math.max(18, itemLines.length*14);
-
-  if(s.drawingNo){
-    doc.setFontSize(8); doc.setTextColor(120,110,100);
-    doc.text('Drawing/Spec Ref: '+s.drawingNo, 48, y);
-    doc.setTextColor(0,0,0); doc.setFontSize(9);
-    y += 14;
-  }
-
-  y += 16;
-  doc.line(40,y,pageW-40,y);
-  y += 20;
-  const gstPct = s.gstPct || 18;
-  const gstAmt = Math.round(orderAmount*gstPct/100);
-  doc.text('Subtotal', pageW-180, y); doc.text(inr(orderAmount), pageW-80, y, {align:'right'}); y+=16;
-  doc.text('GST ('+gstPct+'%)', pageW-180, y); doc.text(inr(gstAmt), pageW-80, y, {align:'right'}); y+=16;
-  doc.setFont(undefined,'bold'); doc.setFontSize(11);
-  doc.text('Order Value', pageW-180, y); doc.text(inr(orderAmount+gstAmt), pageW-80, y, {align:'right'}); y+=18;
-
-  if(s.advanceReceived){
-    doc.setFontSize(9); doc.setFont(undefined,'normal'); doc.setTextColor(22,163,74);
-    doc.text('Advance Received', pageW-180, y); doc.text(inr(s.advanceReceived), pageW-80, y, {align:'right'});
-    doc.setTextColor(0,0,0);
-    y += 16;
-  }
-
-  y += 26;
-  doc.setFontSize(9); doc.setFont(undefined,'bold'); doc.text('Terms:', 40, y); y+=14;
-  doc.setFont(undefined,'normal');
-  doc.text('Payment Terms: '+(s.paymentTerms||'-'), 40, y); y+=14;
-  doc.text('Delivery Terms: '+(s.deliveryTerms||'-'), 40, y); y+=14;
-  if(s.instructions){
-    doc.text('Special Instructions:', 40, y); y+=14;
-    const lines = doc.splitTextToSize(s.instructions, pageW-80);
-    doc.text(lines, 40, y); y += lines.length*13;
-  }
-
-  y += 30;
-  doc.setFontSize(8); doc.setTextColor(140,130,120);
-  doc.text('This is a system generated Sale Order from Turbo Group ERP.', 40, y);
-
-  const blob = doc.output('blob');
-  downloadBlob(s.id+'.pdf', blob);
-  toast('Sale Order '+s.id+' downloaded');
-}
 
 /* ==========================================================================
    COMPANY SETTINGS — EDITABLE (logo, GSTIN, address, phone, email) for all
@@ -5378,66 +4189,9 @@ function downloadSalesOrderPDF(soId){
    ========================================================================== */
 window._tempCompanyLogo = null;
 
-function renderSettings(){
-  const companies = userCompanies();
-  return `
-    <div class="page-head"><div><h3>Company Settings</h3><div class="desc">Manage profile details for each company — logo, GSTIN, address, contact info</div></div></div>
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-building"></i> Companies</h6>
-      <table class="pp-table">
-        <thead><tr><th>Logo</th><th>Company Name</th><th>Code</th><th>GSTIN</th><th>Phone</th><th>Email</th><th></th></tr></thead>
-        <tbody>${companies.map(c=>`
-          <tr>
-            <td>${c.logo
-              ? `<img src="${c.logo}" style="width:36px;height:36px;object-fit:contain;border-radius:8px;border:1px solid var(--pp-stone-200)">`
-              : `<div style="width:36px;height:36px;border-radius:8px;background:${c.color||'#78716c'};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px">${esc(c.code)}</div>`}
-            </td>
-            <td style="font-weight:700">${esc(c.name)}</td>
-            <td class="mono">${c.code}</td>
-            <td class="mono">${c.gstin}</td>
-            <td class="mono">${esc(c.phone||'-')}</td>
-            <td>${esc(c.email||'-')}</td>
-            <td><button class="btn-soft" data-edit-company="${c.id}"><i class="fa-solid fa-pen me-1"></i>Edit</button></td>
-          </tr>
-        `).join('')}</tbody>
-      </table>
-    </div>
-    <div class="card-pp">
-      <h6><i class="fa-solid fa-database"></i> Demo Data Controls</h6>
-      <p style="font-size:12.5px;color:var(--pp-stone-500)">This is an HTML demo. All data is stored in your browser's localStorage. Use reset if data gets messy while testing.</p>
-      <button class="btn-soft" id="btnResetDemo"><i class="fa-solid fa-arrows-rotate me-1"></i>Reset Demo Data</button>
-    </div>
-  `;
-}
 
-function companyEditForm(companyId){
-  const c = getCompany(companyId);
-  window._tempCompanyLogo = null;
-  return `
-    <div class="row g-3">
-      <div class="col-12">
-        <label class="form-label">COMPANY LOGO</label>
-        <div class="d-flex align-items-center gap-3">
-          <div id="companyLogoPreview">
-            ${c.logo
-              ? `<img src="${c.logo}" style="width:64px;height:64px;object-fit:contain;border-radius:10px;border:1px solid var(--pp-stone-200)">`
-              : `<div style="width:64px;height:64px;border-radius:10px;background:${c.color||'#78716c'};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px">${esc(c.code)}</div>`}
-          </div>
-          <div>
-            <input type="file" class="form-control" id="companyLogoInput" accept="image/*">
-            <div style="font-size:11px;color:var(--pp-stone-400);margin-top:4px">PNG/JPG recommended. Also appears on Invoice &amp; Sale Order PDFs.</div>
-          </div>
-        </div>
-      </div>
-      <div class="col-8"><label class="form-label">COMPANY NAME</label><input class="form-control" id="editCompanyName" value="${esc(c.name)}"></div>
-      <div class="col-4"><label class="form-label">CODE</label><input class="form-control mono" value="${c.code}" disabled></div>
-      <div class="col-6"><label class="form-label">GSTIN</label><input class="form-control mono" id="editCompanyGstin" value="${esc(c.gstin||'')}"></div>
-      <div class="col-6"><label class="form-label">PHONE</label><input class="form-control" id="editCompanyPhone" value="${esc(c.phone||'')}"></div>
-      <div class="col-12"><label class="form-label">ADDRESS</label><textarea class="form-control" id="editCompanyAddress" rows="2">${esc(c.address||'')}</textarea></div>
-      <div class="col-12"><label class="form-label">EMAIL</label><input type="email" class="form-control" id="editCompanyEmail" value="${esc(c.email||'')}"></div>
-    </div>
-  `;
-}
+
+
 
 function handleCompanyLogoFile(fileList){
   const file = fileList[0];
@@ -5451,18 +4205,7 @@ function handleCompanyLogoFile(fileList){
   reader.readAsDataURL(file);
 }
 
-function submitCompanyEdit(companyId){
-  const c = getCompany(companyId);
-  c.name = document.getElementById('editCompanyName').value || c.name;
-  c.gstin = document.getElementById('editCompanyGstin').value;
-  c.phone = document.getElementById('editCompanyPhone').value;
-  c.address = document.getElementById('editCompanyAddress').value;
-  c.email = document.getElementById('editCompanyEmail').value;
-  if(window._tempCompanyLogo){ c.logo = window._tempCompanyLogo; }
-  window._tempCompanyLogo = null;
-  saveDB(); closeModal(); STATE.view='settings'; renderShell();
-  toast(c.name+' details updated');
-}
+
 
 /* Show company logo in the topbar brand area when available */
 function renderTopbar(){
@@ -5505,23 +4248,7 @@ document.addEventListener('change', function(ev){
 /* ==========================================================================
    PDF HEADER — show company logo when available (Invoice + Sale Order PDFs)
    ========================================================================== */
-function drawPdfCompanyHeader(doc, c){
-  let textX = 40;
-  if(c.logo){
-    try{
-      let fmt = 'PNG';
-      if(c.logo.indexOf('image/jpeg')>-1 || c.logo.indexOf('image/jpg')>-1) fmt = 'JPEG';
-      else if(c.logo.indexOf('image/webp')>-1) fmt = 'WEBP';
-      doc.addImage(c.logo, fmt, 40, 26, 42, 42);
-      textX = 92;
-    }catch(e){ textX = 40; }
-  }
-  doc.setFontSize(16); doc.setFont(undefined,'bold');
-  doc.text(c.name, textX, 50);
-  doc.setFontSize(9); doc.setFont(undefined,'normal');
-  doc.text(c.address, textX, 66);
-  doc.text('GSTIN: '+c.gstin+'   Phone: '+c.phone, textX, 80);
-}
+
 
 function downloadInvoicePDF(invId){
   const inv = DB.invoices.find(i=>i.id===invId);
@@ -5712,35 +4439,10 @@ function renderPBFinishingTab(p){
   `;
 }
 
-function submitReworkPB(pbId){
-  const c = currentCompany();
-  DB.reworkEntries.push({
-    id:uid('RW'), companyId:c.id, jobCardId:pbId, stage:'Finishing',
-    date:document.getElementById('rwDate').value, qty:Number(document.getElementById('rwQty').value)||0,
-    reason:document.getElementById('rwReason').value, action:document.getElementById('rwAction').value,
-    status:document.getElementById('rwStatus').value, reworkedBy:document.getElementById('rwBy').value
-  });
-  saveDB(); closeModal(); renderShell();
-  toast('Rework logged for '+pbId);
-}
+
 
 /* Relabel Rework History column since it now covers Job Cards AND Production Batches */
-function renderRework(){
-  const list = companyScoped(DB.reworkEntries).sort((a,b)=>b.date.localeCompare(a.date));
-  return `
-    <div class="page-head"><div><h3>Rework History</h3><div class="desc">${esc(currentCompany().name)} &middot; rejected pieces sent back for correction</div></div></div>
-    <div class="card-pp">
-      <table class="pp-table">
-        <thead><tr><th>Date</th><th>Job Card / Batch</th><th>Stage</th><th>Qty</th><th>Reason</th><th>Action Taken</th><th>Reworked By</th><th>Status</th></tr></thead>
-        <tbody>${list.map(r=>`<tr>
-          <td>${fmtDate(r.date)}</td><td class="mono">${r.jobCardId}</td><td>${r.stage}</td><td class="mono">${r.qty}</td>
-          <td>${esc(r.reason)}</td><td>${esc(r.action)}</td><td>${esc(r.reworkedBy)}</td>
-          <td><span class="badge-pp ${r.status==='completed'?'badge-green':'badge-amber'}">${r.status.toUpperCase()}</span></td>
-        </tr>`).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No rework entries</div></td></tr>`}</tbody>
-      </table>
-    </div>
-  `;
-}
+
 
 document.addEventListener('click', function(ev){
   const pbReworkBtn = ev.target.closest('[data-pb-rework]');
@@ -6124,18 +4826,7 @@ function initDashboardCharts(){
 const SEED_VERSION = 2;
 const DEMO_TODAY = '2026-08-30';
 
-function loadDB(){
-  const raw = localStorage.getItem(LS_KEY);
-  if(raw){
-    try{
-      const parsed = JSON.parse(raw);
-      if(parsed._seedVersion === SEED_VERSION){ DB = parsed; return; }
-    }catch(e){}
-  }
-  DB = seedDB();
-  DB._seedVersion = SEED_VERSION;
-  saveDB();
-}
+
 
 function seedDB(){
   const companies = [

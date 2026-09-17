@@ -6032,7 +6032,7 @@ function seedDB(){
       { id:prefix+'-1', companyId, name:'Cash', type:'asset' },
       { id:prefix+'-2', companyId, name:'Bank', type:'asset' },
       { id:prefix+'-3', companyId, name:'Tools', type:'expense' },
-      { id:prefix+'-4', companyId, name:'Raw Materials', type:'expense' },
+      { id:prefix+'-4', companyId, name:'Raw Materials', type:'asset' },
       { id:prefix+'-5', companyId, name:'Sales', type:'income' },
       { id:prefix+'-6', companyId, name:'Purchases', type:'expense' },
       { id:prefix+'-7', companyId, name:'Capital', type:'liability' }
@@ -6742,7 +6742,7 @@ function migrateDB(db){
     db.accountHeads = [];
     (db.companies||[]).forEach(c=>{
       ['Cash','Bank','Tools','Raw Materials','Sales','Purchases','Capital'].forEach((name,i)=>{
-        const types = ['asset','asset','expense','expense','income','expense','liability'];
+        const types = ['asset','asset','expense','asset','income','expense','liability'];
         db.accountHeads.push({ id:uid('AH'), companyId:c.id, name, type:types[i] });
       });
     });

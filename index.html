@@ -732,6 +732,7 @@ const NAV_MAP = {
     ]},
     { section:'Production', items:[
       {id:'jobcards', label:'Job Cards', icon:'fa-diagram-project', onlyForge:true},
+      {id:'machinemaster', label:'Machine & Process Master', icon:'fa-industry', onlyForge:true},
       {id:'plasticprod', label:'Plastic Production', icon:'fa-industry', onlyPlastic:true},
       {id:'outsourcepo', label:'Outsource Recycle PO', icon:'fa-recycle', onlyPlastic:true},
       {id:'rework', label:'Rework History', icon:'fa-arrows-rotate'}
@@ -741,6 +742,12 @@ const NAV_MAP = {
       {id:'scrap', label:'Scrap Management', icon:'fa-trash-can'},
       {id:'returns', label:'Returns / Debit Note', icon:'fa-rotate-left'},
       {id:'assets', label:'Asset Management', icon:'fa-toolbox'}
+    ]},
+    { section:'Reports', items:[
+      {id:'reportCycleTime', label:'Cycle Time Report', icon:'fa-stopwatch', onlyForge:true},
+      {id:'reportToolBased', label:'Tool-Based Report', icon:'fa-screwdriver-wrench', onlyForge:true},
+      {id:'reportInspection', label:'Inspection Sheet', icon:'fa-clipboard-check'},
+      {id:'reportToolLife', label:'Tool Life Monitoring', icon:'fa-hourglass-half', onlyForge:true}
     ]},
     { section:'Accounts', items:[
       {id:'invoices', label:'Invoices', icon:'fa-file-invoice'},
@@ -761,6 +768,7 @@ const NAV_MAP = {
     { section:'Overview', items:[ {id:'dashboard', label:'Dashboard', icon:'fa-gauge-high'} ] },
     { section:'Production', items:[
       {id:'jobcards', label:'Job Cards', icon:'fa-diagram-project', onlyForge:true},
+      {id:'machinemaster', label:'Machine & Process Master', icon:'fa-industry', onlyForge:true},
       {id:'plasticprod', label:'Plastic Production', icon:'fa-industry', onlyPlastic:true},
       {id:'outsourcepo', label:'Outsource Recycle PO', icon:'fa-recycle', onlyPlastic:true},
       {id:'rework', label:'Rework History', icon:'fa-arrows-rotate'}
@@ -770,6 +778,12 @@ const NAV_MAP = {
       {id:'scrap', label:'Scrap Management', icon:'fa-trash-can'},
       {id:'returns', label:'Returns / Debit Note', icon:'fa-rotate-left'},
       {id:'assets', label:'Asset Management', icon:'fa-toolbox'}
+    ]},
+    { section:'Reports', items:[
+      {id:'reportCycleTime', label:'Cycle Time Report', icon:'fa-stopwatch', onlyForge:true},
+      {id:'reportToolBased', label:'Tool-Based Report', icon:'fa-screwdriver-wrench', onlyForge:true},
+      {id:'reportInspection', label:'Inspection Sheet', icon:'fa-clipboard-check'},
+      {id:'reportToolLife', label:'Tool Life Monitoring', icon:'fa-hourglass-half', onlyForge:true}
     ]}
   ],
   accounts: [
@@ -859,6 +873,11 @@ function renderMain(){
     purchaseorders: renderPurchaseOrders,
     vendors: renderVendors,
     jobcards: renderJobCards,
+    machinemaster: renderMachineMaster,
+    reportCycleTime: renderCycleTimeReport,
+    reportToolBased: renderToolBasedReport,
+    reportInspection: renderInspectionSheet,
+    reportToolLife: renderToolLifeMonitoring,
     plasticprod: renderPlasticProd,
     outsourcepo: renderOutsourcePO,
     rework: renderRework,
@@ -1291,6 +1310,296 @@ function toast(msg){
 }
 
 /* ==========================================================================
+   MACHINE MASTER + PROCESS TYPE MASTER
+   ========================================================================== */
+const MACHINE_TYPES = ['Cutting','Forging','Machining','Molding','Finishing'];
+const MACHINING_OP_NOS = [1,2,3,4,5,6];
+function renderMachineMaster(){
+  STATE.mmTab = STATE.mmTab || 'machines';
+  const machines = companyScoped(DB.machines);
+  const procTypes = companyScoped(DB.processTypes||[]);
+  return `
+    <div class="page-head">
+      <div><h3>Machine &amp; Process Master</h3><div class="desc">${esc(currentCompany().name)} &middot; machines (incl. CNC 1-12 / VMC 1-6) and machining process types</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="${STATE.mmTab==='machines'?'btnNewMachine':'btnNewProcessType'}"><i class="fa-solid fa-plus me-1"></i>${STATE.mmTab==='machines'?'Add Machine':'Add Process Type'}</button></div>
+    </div>
+    <div class="tab-pp">
+      <div class="t ${STATE.mmTab==='machines'?'active':''}" data-mm-tab="machines">Machines</div>
+      <div class="t ${STATE.mmTab==='processtypes'?'active':''}" data-mm-tab="processtypes">Process Types</div>
+    </div>
+    <div class="card-pp">
+      ${STATE.mmTab==='machines' ? `
+        <table class="pp-table">
+          <thead><tr><th>Machine Name</th><th>Type</th><th>Default Operation No.</th><th>Status</th><th></th></tr></thead>
+          <tbody>${machines.map(m=>`<tr>
+            <td>${esc(m.name)}</td><td>${esc(m.type)}</td>
+            <td class="mono">${m.type==='Machining' ? (m.defaultOperationNo?({1:'1st',2:'2nd',3:'3rd'}[m.defaultOperationNo]||(m.defaultOperationNo+'th'))+' Operation':'-') : '-'}</td>
+            <td><span class="badge-pp ${m.status==='running'?'badge-green':'badge-stone'}">${m.status.toUpperCase()}</span></td>
+            <td><span class="icon-btn" data-edit-machine="${m.id}" title="Edit"><i class="fa-solid fa-pen"></i></span></td>
+          </tr>`).join('') || `<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No machines added yet</div></td></tr>`}</tbody>
+        </table>
+      ` : `
+        <table class="pp-table">
+          <thead><tr><th>Process Type</th><th></th></tr></thead>
+          <tbody>${procTypes.map(p=>`<tr><td>${esc(p.name)}</td><td><span class="icon-btn" data-edit-processtype="${p.id}" title="Edit"><i class="fa-solid fa-pen"></i></span></td></tr>`).join('') || `<tr><td colspan="2"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No process types added yet</div></td></tr>`}</tbody>
+        </table>
+      `}
+    </div>
+  `;
+}
+function machineForm(machineId){
+  const m = machineId ? DB.machines.find(x=>x.id===machineId) : null;
+  return `
+    <input type="hidden" id="mId" value="${m?m.id:''}">
+    <div class="row g-3">
+      <div class="col-8"><label class="form-label">MACHINE NAME *</label><input class="form-control" id="mName" value="${esc(m?m.name:'')}" placeholder="e.g. CNC-13"></div>
+      <div class="col-4"><label class="form-label">TYPE *</label><select class="form-select" id="mType">${MACHINE_TYPES.map(t=>`<option ${m&&m.type===t?'selected':''}>${t}</option>`).join('')}</select></div>
+      <div class="col-6"><label class="form-label">STATUS</label><select class="form-select" id="mStatus"><option value="running" ${!m||m.status==='running'?'selected':''}>Running</option><option value="idle" ${m&&m.status==='idle'?'selected':''}>Idle</option></select></div>
+      <div class="col-6"><label class="form-label">DEFAULT OPERATION NO. <span style="font-weight:400;color:var(--pp-stone-500)">(Machining only)</span></label>
+        <select class="form-select" id="mOpNo"><option value="">-</option>${MACHINING_OP_NOS.map(n=>`<option value="${n}" ${m&&Number(m.defaultOperationNo)===n?'selected':''}>${n===1?'1st':n===2?'2nd':n===3?'3rd':n+'th'} Operation</option>`).join('')}</select>
+      </div>
+    </div>
+  `;
+}
+function submitMachine(){
+  const c = currentCompany();
+  const id = document.getElementById('mId').value;
+  const name = document.getElementById('mName').value.trim();
+  if(!name){ toast('Machine name is required'); return; }
+  const data = {
+    name, type: document.getElementById('mType').value,
+    status: document.getElementById('mStatus').value,
+    defaultOperationNo: document.getElementById('mOpNo').value ? Number(document.getElementById('mOpNo').value) : null
+  };
+  if(id){ Object.assign(DB.machines.find(x=>x.id===id), data); toast('Machine updated'); }
+  else { DB.machines.push({ id:uid('MC'), companyId:c.id, ...data }); toast('Machine added'); }
+  saveDB(); closeModal(); STATE.view='machinemaster'; renderShell();
+}
+function processTypeForm(ptId){
+  const p = ptId ? (DB.processTypes||[]).find(x=>x.id===ptId) : null;
+  return `
+    <div class="row g-3">
+      <input type="hidden" id="ptId" value="${p?p.id:''}">
+      <div class="col-8"><label class="form-label">PROCESS TYPE NAME *</label><input class="form-control" id="ptName" value="${esc(p?p.name:'')}" placeholder="e.g. CNC Polish"></div>
+      <div class="col-4"><label class="form-label">EXPECTED / HOUR (Pcs)</label><input type="number" class="form-control" id="ptExpected" value="${p&&p.expectedPerHour!=null?p.expectedPerHour:40}" title="Used as the baseline for the Cycle Time Report"></div>
+    </div>
+  `;
+}
+function submitProcessType(){
+  const c = currentCompany();
+  DB.processTypes = DB.processTypes||[];
+  const id = document.getElementById('ptId').value;
+  const name = document.getElementById('ptName').value.trim();
+  if(!name){ toast('Process type name is required'); return; }
+  const data = { name, expectedPerHour: Number(document.getElementById('ptExpected').value)||0 };
+  if(id){ Object.assign(DB.processTypes.find(x=>x.id===id), data); toast('Process type updated'); }
+  else { DB.processTypes.push({ id:uid('PT'), companyId:c.id, ...data }); toast('Process type added'); }
+  saveDB(); closeModal(); STATE.view='machinemaster'; renderShell();
+}
+document.addEventListener('click', function(ev){
+  const mmTab = ev.target.closest('[data-mm-tab]');
+  if(mmTab){ STATE.mmTab = mmTab.dataset.mmTab; renderMain(); return; }
+  const btnNewMachine = ev.target.closest('#btnNewMachine');
+  if(btnNewMachine){ openModal('Add Machine', machineForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitMachineBtn">Save Machine</button>`); document.getElementById('submitMachineBtn').onclick = submitMachine; return; }
+  const editMachine = ev.target.closest('[data-edit-machine]');
+  if(editMachine){ openModal('Edit Machine', machineForm(editMachine.dataset.editMachine), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitMachineBtn">Save Machine</button>`); document.getElementById('submitMachineBtn').onclick = submitMachine; return; }
+  const btnNewPT = ev.target.closest('#btnNewProcessType');
+  if(btnNewPT){ openModal('Add Process Type', processTypeForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitPTBtn">Save Process Type</button>`); document.getElementById('submitPTBtn').onclick = submitProcessType; return; }
+  const editPT = ev.target.closest('[data-edit-processtype]');
+  if(editPT){ openModal('Edit Process Type', processTypeForm(editPT.dataset.editProcesstype), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitPTBtn">Save Process Type</button>`); document.getElementById('submitPTBtn').onclick = submitProcessType; return; }
+});
+
+/* ==========================================================================
+   REPORTS: CYCLE TIME, TOOL-BASED, DYNAMIC INSPECTION SHEET, TOOL LIFE
+   ========================================================================== */
+function allMachiningEntries(){
+  return companyScoped(DB.jobCards||[]).flatMap(j=>(j.stages.Machining ? j.stages.Machining.entries.map(e=>({...e, jcId:j.id})) : []));
+}
+function renderCycleTimeReport(){
+  const entries = allMachiningEntries();
+  const procTypes = companyScoped(DB.processTypes||[]);
+  const byOp = {};
+  [1,2,3,4,5,6].forEach(n=>byOp[n]={qty:0, actual:0, expected:0, count:0});
+  let unassigned = {qty:0, actual:0, expected:0, count:0};
+  entries.forEach(e=>{
+    const pt = procTypes.find(p=>p.name===e.processType);
+    const expected = pt ? pt.expectedPerHour : 0;
+    const bucket = e.operationNo && byOp[e.operationNo] ? byOp[e.operationNo] : unassigned;
+    bucket.qty += e.qtyProduced||0; bucket.actual += e.qtyProduced||0; bucket.expected += expected; bucket.count++;
+  });
+  const opLabel = n => ({1:'1st',2:'2nd',3:'3rd'}[n]||(n+'th'))+' Operation';
+  const rows = [1,2,3,4,5,6].map(n=>({label:opLabel(n), ...byOp[n]}));
+  if(unassigned.count) rows.push({label:'Unassigned (legacy entries)', ...unassigned});
+  return `
+    <div class="page-head">
+      <div><h3>Cycle Time Report</h3><div class="desc">${esc(currentCompany().name)} &middot; Machining operation-wise actual vs expected production</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnDownloadCycleTime"><i class="fa-solid fa-file-csv me-1"></i>Download</button></div>
+    </div>
+    <div class="card-pp">
+      <table class="pp-table">
+        <thead><tr><th>Operation</th><th>Quantity</th><th>Actual Production</th><th>Expected Production</th><th>Efficiency</th></tr></thead>
+        <tbody>${rows.filter(r=>r.count>0).map(r=>{
+          const eff = r.expected ? Math.round(r.actual/r.expected*100) : null;
+          return `<tr><td>${r.label}</td><td class="mono">${r.qty}</td><td class="mono">${r.actual}</td><td class="mono">${r.expected||'-'}</td>
+            <td>${eff!=null?`<span class="badge-pp ${eff>=100?'badge-green':eff>=75?'badge-amber':'badge-red'}">${eff}%</span>`:'-'}</td></tr>`;
+        }).join('') || `<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No Machining entries logged yet</div></td></tr>`}</tbody>
+      </table>
+    </div>
+  `;
+}
+function downloadCycleTimeReport(){
+  const entries = allMachiningEntries();
+  if(!entries.length){ toast('No Machining entries to export'); return; }
+  const procTypes = companyScoped(DB.processTypes||[]);
+  const rows = [['Job Card','Date','Machine','Operation No','Process Type','Qty Produced','Expected/Hour']];
+  entries.forEach(e=>{
+    const pt = procTypes.find(p=>p.name===e.processType);
+    rows.push([e.jcId, e.date, getMachine(e.machineId)?.name||'', e.operationNo||'', e.processType||'', e.qtyProduced, pt?pt.expectedPerHour:'']);
+  });
+  downloadCSV(currentCompany().code+'_Cycle_Time_Report.csv', rows);
+  toast('Cycle Time report downloaded');
+}
+
+function renderToolBasedReport(){
+  const tools = companyScoped(DB.tools||[]);
+  return `
+    <div class="page-head">
+      <div><h3>Tool-Based Report</h3><div class="desc">${esc(currentCompany().name)} &middot; stock &amp; life status of every tool</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnDownloadToolReport"><i class="fa-solid fa-file-csv me-1"></i>Download</button></div>
+    </div>
+    <div class="card-pp">
+      <table class="pp-table">
+        <thead><tr><th>Tool</th><th>Category</th><th>Machine Type</th><th>Current Stock</th><th>Rated Life (Hrs)</th><th>Used Life (Hrs)</th><th>Life Used</th><th>Status</th></tr></thead>
+        <tbody>${tools.map(t=>{
+          const lifePct = t.ratedLifeHours? Math.min(100, Math.round((t.usedLifeHours||0)/t.ratedLifeHours*100)) : null;
+          return `<tr><td>${esc(t.name)}</td><td>${esc(t.category||'-')}</td><td>${esc(t.machineType||'-')}</td><td class="mono">${t.currentStock} ${esc(t.unit||'Pcs')}</td>
+            <td class="mono">${t.ratedLifeHours||'-'}</td><td class="mono">${t.usedLifeHours||0}</td>
+            <td>${lifePct!=null?lifePct+'%':'-'}</td>
+            <td><span class="badge-pp ${t.currentStock<=t.lowStockLevel?'badge-red':(lifePct!=null&&lifePct>=90)?'badge-amber':'badge-green'}">${t.currentStock<=t.lowStockLevel?'LOW STOCK':(lifePct!=null&&lifePct>=90)?'LIFE END':'OK'}</span></td>
+          </tr>`;
+        }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-screwdriver-wrench"></i>No tools tracked yet — add tools under Inventory</div></td></tr>`}</tbody>
+      </table>
+    </div>
+  `;
+}
+function downloadToolBasedReport(){
+  const tools = companyScoped(DB.tools||[]);
+  if(!tools.length){ toast('No tools to export'); return; }
+  const rows = [['Tool','Category','Machine Type','Current Stock','Low Stock Level','High Stock Level','Rated Life (Hrs)','Used Life (Hrs)','Status']];
+  tools.forEach(t=>rows.push([t.name, t.category, t.machineType, t.currentStock, t.lowStockLevel, t.highStockLevel||'', t.ratedLifeHours||'', t.usedLifeHours||0, t.status]));
+  downloadCSV(currentCompany().code+'_Tool_Based_Report.csv', rows);
+  toast('Tool-Based report downloaded');
+}
+
+const MATERIAL_INSPECTION_PARAMS = [
+  { match:/steel|round bar|forg/i, params:['Outer Diameter (mm)','Overall Length (mm)','Weight (Kg)','Hardness (HRC)','Surface Finish','Visual Crack Check'] },
+  { match:/hdpe|pp granules|plastic|regrind/i, params:['Wall Thickness (mm)','Weight (g)','Color Match','Warpage Check','Flash / Burr Check'] }
+];
+function inspectionParamsForMaterial(name){
+  const found = MATERIAL_INSPECTION_PARAMS.find(m=>m.match.test(name||''));
+  return found ? found.params : ['Dimension Check','Weight Check','Visual / Surface Check'];
+}
+function renderInspectionSheet(){
+  const materials = companyScoped(DB.rawMaterials||[]);
+  STATE.inspMaterialId = STATE.inspMaterialId || (materials[0] ? materials[0].id : '');
+  const mat = materials.find(m=>m.id===STATE.inspMaterialId);
+  const params = mat ? inspectionParamsForMaterial(mat.name) : [];
+  return `
+    <div class="page-head">
+      <div><h3>Inspection Sheet</h3><div class="desc">${esc(currentCompany().name)} &middot; checklist parameters change automatically based on the material selected</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnDownloadInspection"><i class="fa-solid fa-file-csv me-1"></i>Download Sheet</button></div>
+    </div>
+    <div class="card-pp">
+      <div class="row g-3 mb-2">
+        <div class="col-4"><label class="form-label">MATERIAL *</label>
+          <select class="form-select" id="inspMaterial">${materials.map(m=>`<option value="${m.id}" ${m.id===STATE.inspMaterialId?'selected':''}>${esc(m.name)}</option>`).join('') || '<option value="">Add a raw material first</option>'}</select>
+        </div>
+        <div class="col-4"><label class="form-label">DATE</label><input type="date" class="form-control" id="inspDate" value="${todayISO()}"></div>
+        <div class="col-4"><label class="form-label">INSPECTOR</label><input class="form-control" id="inspInspector" placeholder="Inspector name"></div>
+      </div>
+      ${params.length ? `<table class="pp-table">
+        <thead><tr><th>Parameter</th><th>Specified / Standard</th><th>Actual Value</th><th>Result</th></tr></thead>
+        <tbody>${params.map((p,i)=>`<tr>
+          <td>${esc(p)}</td>
+          <td><input class="form-control form-control-sm" id="inspSpec_${i}" placeholder="Standard / tolerance"></td>
+          <td><input class="form-control form-control-sm" id="inspActual_${i}" placeholder="Measured value"></td>
+          <td><select class="form-select form-select-sm" id="inspResult_${i}"><option>Pass</option><option>Fail</option></select></td>
+        </tr>`).join('')}</tbody>
+      </table>` : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>Add a raw material under Inventory to generate an inspection sheet</div>`}
+    </div>
+  `;
+}
+function downloadInspectionSheet(){
+  const materials = companyScoped(DB.rawMaterials||[]);
+  const mat = materials.find(m=>m.id===STATE.inspMaterialId);
+  if(!mat){ toast('Select a material first'); return; }
+  const params = inspectionParamsForMaterial(mat.name);
+  const date = document.getElementById('inspDate').value;
+  const inspector = document.getElementById('inspInspector').value;
+  const rows = [['Material', mat.name],['Date', date],['Inspector', inspector],[],['Parameter','Specified / Standard','Actual Value','Result']];
+  params.forEach((p,i)=>rows.push([p, document.getElementById('inspSpec_'+i).value, document.getElementById('inspActual_'+i).value, document.getElementById('inspResult_'+i).value]));
+  downloadCSV(currentCompany().code+'_Inspection_Sheet_'+mat.name.replace(/[^a-z0-9]+/gi,'_')+'.csv', rows);
+  toast('Inspection sheet downloaded');
+}
+
+function renderToolLifeMonitoring(){
+  const tools = companyScoped(DB.tools||[]).filter(t=>t.ratedLifeHours).slice().sort((a,b)=>((b.usedLifeHours||0)/b.ratedLifeHours)-((a.usedLifeHours||0)/a.ratedLifeHours));
+  return `
+    <div class="page-head"><div><h3>Tool Life Monitoring</h3><div class="desc">${esc(currentCompany().name)} &middot; tracked against rated life in hours, most worn first</div></div></div>
+    <div class="card-pp">
+      <table class="pp-table">
+        <thead><tr><th>Tool</th><th>Category</th><th>Machine Type</th><th>Rated Life</th><th>Used Life</th><th>Life Remaining</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>${tools.map(t=>{
+          const lifePct = Math.min(100, Math.round((t.usedLifeHours||0)/t.ratedLifeHours*100));
+          const remaining = 100-lifePct;
+          return `<tr class="${lifePct>=90?'low-stock-row':''}">
+            <td>${esc(t.name)}</td><td>${esc(t.category||'-')}</td><td>${esc(t.machineType||'-')}</td>
+            <td class="mono">${t.ratedLifeHours} Hrs</td><td class="mono">${t.usedLifeHours||0} Hrs</td>
+            <td><span class="badge-pp ${remaining<=10?'badge-red':remaining<=30?'badge-amber':'badge-green'}">${remaining}%</span></td>
+            <td><span class="badge-pp ${t.status==='scrapped'?'badge-stone':lifePct>=90?'badge-red':'badge-green'}">${t.status==='scrapped'?'SCRAPPED':lifePct>=90?'REPLACE SOON':'ACTIVE'}</span></td>
+            <td>
+              <span class="icon-btn" data-log-tool-usage="${t.id}" title="Log +1 Hour Usage"><i class="fa-solid fa-plus"></i></span>
+              <span class="icon-btn" data-replace-tool="${t.id}" title="Mark Replaced"><i class="fa-solid fa-arrows-rotate"></i></span>
+            </td>
+          </tr>`;
+        }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-hourglass-half"></i>No tools with a rated life set — edit a tool under Inventory to set Rated Life (Hours)</div></td></tr>`}</tbody>
+      </table>
+    </div>
+  `;
+}
+function logToolUsage(toolId){
+  const t = (DB.tools||[]).find(x=>x.id===toolId);
+  if(!t) return;
+  t.usedLifeHours = (t.usedLifeHours||0) + 1;
+  saveDB(); renderShell();
+  toast('Logged 1 hour of usage for '+t.name);
+}
+function replaceTool(toolId){
+  const t = (DB.tools||[]).find(x=>x.id===toolId);
+  if(!t) return;
+  if(!confirm('Mark "'+t.name+'" as replaced? Used life will reset to 0.')) return;
+  t.usedLifeHours = 0; t.lastReplacedDate = todayISO(); t.status = 'active';
+  saveDB(); renderShell();
+  toast(t.name+' marked as replaced');
+}
+document.addEventListener('click', function(ev){
+  const btnCT = ev.target.closest('#btnDownloadCycleTime');
+  if(btnCT){ downloadCycleTimeReport(); return; }
+  const btnTR = ev.target.closest('#btnDownloadToolReport');
+  if(btnTR){ downloadToolBasedReport(); return; }
+  const btnInsp = ev.target.closest('#btnDownloadInspection');
+  if(btnInsp){ downloadInspectionSheet(); return; }
+  const logUsage = ev.target.closest('[data-log-tool-usage]');
+  if(logUsage){ logToolUsage(logUsage.dataset.logToolUsage); return; }
+  const replaceBtn = ev.target.closest('[data-replace-tool]');
+  if(replaceBtn){ replaceTool(replaceBtn.dataset.replaceTool); return; }
+});
+document.addEventListener('change', function(ev){
+  const inspMatSel = ev.target.closest('#inspMaterial');
+  if(inspMatSel){ STATE.inspMaterialId = inspMatSel.value; renderMain(); return; }
+});
+
+/* ==========================================================================
    JOB CARDS - Turbo Hi Tech Forge & Sivam Techno Forge (5-Stage Process)
    Cutting -> Forging -> Machining -> Final Inspection -> Dispatch
    ========================================================================== */
@@ -1604,7 +1913,10 @@ function renderScrap(){
   const totalKg = list.reduce((s,x)=>s+x.weightKg,0);
   const soldAmt = list.filter(x=>x.disposedStatus==='sold').reduce((s,x)=>s+(x.amount||0),0);
   return `
-    <div class="page-head"><div><h3>Scrap Management</h3><div class="desc">${esc(currentCompany().name)} &middot; waste tracked across every production stage</div></div></div>
+    <div class="page-head">
+      <div><h3>Scrap Management</h3><div class="desc">${esc(currentCompany().name)} &middot; waste tracked across every production stage</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnDownloadScrapReport"><i class="fa-solid fa-file-csv me-1"></i>Download Scrap Report</button></div>
+    </div>
     <div class="kpi-row">
       <div class="kpi-card amber"><div class="lbl">Total Scrap Logged</div><div class="val">${totalKg.toFixed(1)} Kg</div></div>
       <div class="kpi-card green"><div class="lbl">Scrap Sale Revenue</div><div class="val">${inr(soldAmt)}</div></div>
@@ -1624,6 +1936,18 @@ function renderScrap(){
     </div>
   `;
 }
+function downloadScrapReport(){
+  const list = companyScoped(DB.scrapEntries).sort((a,b)=>b.date.localeCompare(a.date));
+  if(!list.length){ toast('No scrap entries to export'); return; }
+  const rows = [['Date','Job Card / Batch','Stage','Type','Weight (Kg)','Status','Sold To','Value']];
+  list.forEach(s=>rows.push([s.date, s.jobCardId, s.stage, s.type, s.weightKg, s.disposedStatus, s.soldTo||'', s.amount||0]));
+  downloadCSV(currentCompany().code+'_Scrap_Report.csv', rows);
+  toast('Scrap report downloaded');
+}
+document.addEventListener('click', function(ev){
+  const btnScrapReport = ev.target.closest('#btnDownloadScrapReport');
+  if(btnScrapReport){ downloadScrapReport(); return; }
+});
 
 /* ==========================================================================
    TURBO MACHINE TOOL - PLASTIC PRODUCTION (separate process, qty-wise)
@@ -2710,6 +3034,11 @@ function renderMain(){
     purchaseorders: renderPurchaseOrders,
     vendors: renderVendors,
     jobcards: renderJobCards,
+    machinemaster: renderMachineMaster,
+    reportCycleTime: renderCycleTimeReport,
+    reportToolBased: renderToolBasedReport,
+    reportInspection: renderInspectionSheet,
+    reportToolLife: renderToolLifeMonitoring,
     plasticprod: renderPlasticProd,
     outsourcepo: renderOutsourcePO,
     rework: renderRework,
@@ -4903,12 +5232,12 @@ function seedDB(){
   ];
 
   const processTypes = [
-    { id:'PT-C1-1', companyId:'C1', name:'CNC Polish' },
-    { id:'PT-C1-2', companyId:'C1', name:'VMC Drilling' },
-    { id:'PT-C1-3', companyId:'C1', name:'VMC Shape Cutting' },
-    { id:'PT-C3-1', companyId:'C3', name:'CNC Polish' },
-    { id:'PT-C3-2', companyId:'C3', name:'VMC Drilling' },
-    { id:'PT-C3-3', companyId:'C3', name:'VMC Shape Cutting' }
+    { id:'PT-C1-1', companyId:'C1', name:'CNC Polish', expectedPerHour:40 },
+    { id:'PT-C1-2', companyId:'C1', name:'VMC Drilling', expectedPerHour:35 },
+    { id:'PT-C1-3', companyId:'C1', name:'VMC Shape Cutting', expectedPerHour:30 },
+    { id:'PT-C3-1', companyId:'C3', name:'CNC Polish', expectedPerHour:40 },
+    { id:'PT-C3-2', companyId:'C3', name:'VMC Drilling', expectedPerHour:35 },
+    { id:'PT-C3-3', companyId:'C3', name:'VMC Shape Cutting', expectedPerHour:30 }
   ];
 
   const tools = [

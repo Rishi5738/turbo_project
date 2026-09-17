@@ -366,10 +366,8 @@ let STATE = { companyId:null, role:null, userName:'', view:'dashboard', filters:
 
 function uid(prefix){ return prefix + '-' + Math.random().toString(36).slice(2,7).toUpperCase() + Date.now().toString().slice(-4); }
 function fmtDate(d){ if(!d) return '-'; const dt = new Date(d); return dt.toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}); }
-function fmtDateTime(d){ if(!d) return '-'; const dt = new Date(d); return dt.toLocaleDateString('en-IN',{day:'2-digit',month:'short'}) + ' ' + dt.toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}); }
 function inr(n){ n = Number(n)||0; return '₹' + n.toLocaleString('en-IN',{maximumFractionDigits:2}); }
 function todayISO(){ return new Date().toISOString().slice(0,10); }
-function nowISO(){ return new Date().toISOString(); }
 function esc(s){ if(s===undefined||s===null) return ''; return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 
@@ -650,11 +648,6 @@ function renderPurchaseOrders(){
     </div>
   `;
 }
-
-function modalMount(id){ return ''; }
-
-/* Event delegation for orders (SO/PO actions) handled centrally in app_init.js */
-
 
 
 function newPurchaseOrderForm(preselectVendorId){

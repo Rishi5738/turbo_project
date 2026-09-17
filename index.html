@@ -728,10 +728,12 @@ const NAV_MAP = {
     { section:'Sales & Purchase', items:[
       {id:'saleorders', label:'Sale Orders', icon:'fa-file-signature'},
       {id:'purchaseorders', label:'Purchase Orders', icon:'fa-cart-shopping'},
-      {id:'vendors', label:'Vendor Master', icon:'fa-truck-field'}
+      {id:'vendors', label:'Vendor Master', icon:'fa-truck-field'},
+      {id:'components', label:'Component Master', icon:'fa-cube'}
     ]},
     { section:'Production', items:[
       {id:'jobcards', label:'Job Cards', icon:'fa-diagram-project', onlyForge:true},
+      {id:'readyfordispatch', label:'Ready for Dispatch', icon:'fa-truck-ramp-box', onlyForge:true},
       {id:'machinemaster', label:'Machine & Process Master', icon:'fa-industry', onlyForge:true},
       {id:'plasticprod', label:'Plastic Production', icon:'fa-industry', onlyPlastic:true},
       {id:'outsourcepo', label:'Outsource Recycle PO', icon:'fa-recycle', onlyPlastic:true},
@@ -768,6 +770,7 @@ const NAV_MAP = {
     { section:'Overview', items:[ {id:'dashboard', label:'Dashboard', icon:'fa-gauge-high'} ] },
     { section:'Production', items:[
       {id:'jobcards', label:'Job Cards', icon:'fa-diagram-project', onlyForge:true},
+      {id:'readyfordispatch', label:'Ready for Dispatch', icon:'fa-truck-ramp-box', onlyForge:true},
       {id:'machinemaster', label:'Machine & Process Master', icon:'fa-industry', onlyForge:true},
       {id:'plasticprod', label:'Plastic Production', icon:'fa-industry', onlyPlastic:true},
       {id:'outsourcepo', label:'Outsource Recycle PO', icon:'fa-recycle', onlyPlastic:true},
@@ -788,7 +791,7 @@ const NAV_MAP = {
   ],
   accounts: [
     { section:'Overview', items:[ {id:'dashboard', label:'Dashboard', icon:'fa-gauge-high'} ] },
-    { section:'Sales', items:[ {id:'saleorders', label:'Sale Orders', icon:'fa-file-signature'}, {id:'purchaseorders', label:'Purchase Orders', icon:'fa-cart-shopping'}, {id:'vendors', label:'Vendor Master', icon:'fa-truck-field'} ]},
+    { section:'Sales', items:[ {id:'saleorders', label:'Sale Orders', icon:'fa-file-signature'}, {id:'purchaseorders', label:'Purchase Orders', icon:'fa-cart-shopping'}, {id:'vendors', label:'Vendor Master', icon:'fa-truck-field'}, {id:'components', label:'Component Master', icon:'fa-cube'} ]},
     { section:'Accounts', items:[
       {id:'invoices', label:'Invoices', icon:'fa-file-invoice'},
       {id:'dc', label:'Delivery Challan', icon:'fa-truck-fast'},
@@ -872,7 +875,9 @@ function renderMain(){
     saleorders: renderSaleOrders,
     purchaseorders: renderPurchaseOrders,
     vendors: renderVendors,
+    components: renderComponents,
     jobcards: renderJobCards,
+    readyfordispatch: renderReadyForDispatch,
     machinemaster: renderMachineMaster,
     reportCycleTime: renderCycleTimeReport,
     reportToolBased: renderToolBasedReport,
@@ -1294,6 +1299,214 @@ document.addEventListener('click', function(ev){
   if(editVendorBtn){ const vid=editVendorBtn.dataset.editVendor; openModal('Edit Vendor', vendorForm(vid), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitVendorBtn">Save Vendor</button>`); document.getElementById('submitVendorBtn').onclick = submitVendor; return; }
   const vendorDetailBtn = ev.target.closest('[data-vendor-detail]');
   if(vendorDetailBtn){ const vid=vendorDetailBtn.dataset.vendorDetail; openModal('Vendor — '+esc(getVendor(vid).name), vendorDetail(vid), `<button class="btn-soft" data-bs-dismiss="modal">Close</button>`, 'modal-lg'); return; }
+});
+
+/* ==========================================================================
+   COMPONENT MASTER — component/part specifications, used as Finished Goods
+   ========================================================================== */
+function getComponent(id){ return (DB.components||[]).find(c=>c.id===id); }
+function renderComponents(){
+  const list = companyScoped(DB.components||[]);
+  return `
+    <div class="page-head">
+      <div><h3>Component Master</h3><div class="desc">${esc(currentCompany().name)} &middot; component / part specifications used as Finished Goods</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnNewComponent"><i class="fa-solid fa-plus me-1"></i>New Component</button></div>
+    </div>
+    <div class="card-pp">
+      <table class="pp-table">
+        <thead><tr><th>Component Name</th><th>Customer</th><th>Drawing No.</th><th>Material</th><th>Diameter (mm)</th><th>Length (mm)</th><th>Weight (Kg)</th><th>Actions</th></tr></thead>
+        <tbody>
+        ${list.map(c=>{
+          const cust = c.customerId ? getCustomer(c.customerId) : null;
+          return `<tr>
+            <td>${esc(c.name)}</td>
+            <td>${esc(cust?cust.name:'-')}</td>
+            <td class="mono">${esc(c.drawingNo||'-')}</td>
+            <td>${esc(c.material||'-')}</td>
+            <td class="mono">${c.diameter!=null?c.diameter:'-'}</td>
+            <td class="mono">${c.length!=null?c.length:'-'}</td>
+            <td class="mono">${c.weight!=null?c.weight:'-'}</td>
+            <td>
+              <span class="icon-btn" data-view-component="${c.id}" title="View Specification"><i class="fa-solid fa-eye"></i></span>
+              <span class="icon-btn" data-edit-component="${c.id}" title="Edit"><i class="fa-solid fa-pen"></i></span>
+              <span class="icon-btn" data-download-component="${c.id}" title="Download Finished Goods Sheet"><i class="fa-solid fa-file-csv"></i></span>
+            </td>
+          </tr>`;
+        }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No components added yet</div></td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+function componentForm(componentId){
+  const c = componentId ? getComponent(componentId) : null;
+  const custs = companyScoped(DB.customers||[]);
+  return `
+    <input type="hidden" id="cmpId" value="${c?c.id:''}">
+    <div class="row g-3">
+      <div class="col-6"><label class="form-label">COMPONENT / PART NAME *</label><input class="form-control" id="cmpName" value="${esc(c?c.name:'')}" placeholder="e.g. Flange Forging FL40"></div>
+      <div class="col-6"><label class="form-label">CUSTOMER</label>
+        <select class="form-select" id="cmpCustomer"><option value="">-</option>${custs.map(cu=>`<option value="${cu.id}" ${c&&c.customerId===cu.id?'selected':''}>${esc(cu.name)}</option>`).join('')}</select>
+      </div>
+      <div class="col-6"><label class="form-label">DRAWING NO.</label><input class="form-control" id="cmpDrawing" value="${esc(c?c.drawingNo:'')}" placeholder="e.g. FL40-REV3"></div>
+      <div class="col-6"><label class="form-label">MATERIAL</label><input class="form-control" id="cmpMaterial" value="${esc(c?c.material:'')}" placeholder="e.g. Steel Round Bar 40mm"></div>
+      <div class="col-3"><label class="form-label">DIAMETER (mm)</label><input type="number" step="0.01" class="form-control" id="cmpDiameter" value="${c&&c.diameter!=null?c.diameter:''}"></div>
+      <div class="col-3"><label class="form-label">LENGTH (mm)</label><input type="number" step="0.01" class="form-control" id="cmpLength" value="${c&&c.length!=null?c.length:''}"></div>
+      <div class="col-3"><label class="form-label">WEIGHT (Kg)</label><input type="number" step="0.01" class="form-control" id="cmpWeight" value="${c&&c.weight!=null?c.weight:''}"></div>
+      <div class="col-3"><label class="form-label">TOLERANCE</label><input class="form-control" id="cmpTolerance" value="${esc(c?c.tolerance:'')}" placeholder="e.g. ±0.05mm"></div>
+      <div class="col-12"><label class="form-label">SPECIFICATION / REMARKS</label><textarea class="form-control" id="cmpRemarks" rows="2" placeholder="Any additional specification notes">${esc(c?c.remarks:'')}</textarea></div>
+    </div>
+  `;
+}
+function submitComponent(){
+  const co = currentCompany();
+  DB.components = DB.components||[];
+  const id = document.getElementById('cmpId').value;
+  const name = document.getElementById('cmpName').value.trim();
+  if(!name){ toast('Component name is required'); return; }
+  const data = {
+    name,
+    customerId: document.getElementById('cmpCustomer').value || '',
+    drawingNo: document.getElementById('cmpDrawing').value,
+    material: document.getElementById('cmpMaterial').value,
+    diameter: document.getElementById('cmpDiameter').value===''?null:Number(document.getElementById('cmpDiameter').value),
+    length: document.getElementById('cmpLength').value===''?null:Number(document.getElementById('cmpLength').value),
+    weight: document.getElementById('cmpWeight').value===''?null:Number(document.getElementById('cmpWeight').value),
+    tolerance: document.getElementById('cmpTolerance').value,
+    remarks: document.getElementById('cmpRemarks').value
+  };
+  if(id){ Object.assign(getComponent(id), data); toast('Component updated'); }
+  else { DB.components.push({ id:uid('CMP'), companyId:co.id, ...data }); toast('Component added'); }
+  saveDB(); closeModal(); STATE.view='components'; renderShell();
+}
+function componentDetail(componentId){
+  const c = getComponent(componentId);
+  if(!c) return `<div class="empty-state">Component not found</div>`;
+  const cust = c.customerId ? getCustomer(c.customerId) : null;
+  return `
+    <div class="row g-2" style="font-size:12.8px">
+      <div class="col-6"><b>Customer:</b> ${esc(cust?cust.name:'-')}</div>
+      <div class="col-6"><b>Drawing No.:</b> ${esc(c.drawingNo||'-')}</div>
+      <div class="col-6"><b>Material:</b> ${esc(c.material||'-')}</div>
+      <div class="col-6"><b>Tolerance:</b> ${esc(c.tolerance||'-')}</div>
+      <div class="col-4"><b>Diameter:</b> ${c.diameter!=null?c.diameter+' mm':'-'}</div>
+      <div class="col-4"><b>Length:</b> ${c.length!=null?c.length+' mm':'-'}</div>
+      <div class="col-4"><b>Weight:</b> ${c.weight!=null?c.weight+' Kg':'-'}</div>
+      ${c.remarks?`<div class="col-12"><b>Specification / Remarks:</b> ${esc(c.remarks)}</div>`:''}
+    </div>
+  `;
+}
+function downloadComponentSheet(componentId){
+  const c = getComponent(componentId);
+  if(!c) return;
+  const cust = c.customerId ? getCustomer(c.customerId) : null;
+  const rows = [
+    ['Finished Goods Sheet'],
+    ['Component / Part Name', c.name],
+    ['Customer', cust?cust.name:'-'],
+    ['Drawing No.', c.drawingNo||'-'],
+    ['Material', c.material||'-'],
+    ['Diameter (mm)', c.diameter!=null?c.diameter:'-'],
+    ['Length (mm)', c.length!=null?c.length:'-'],
+    ['Weight (Kg)', c.weight!=null?c.weight:'-'],
+    ['Tolerance', c.tolerance||'-'],
+    ['Specification / Remarks', c.remarks||'-']
+  ];
+  downloadCSV(c.name.replace(/[^a-z0-9]+/gi,'_')+'_Finished_Goods_Sheet.csv', rows);
+  toast('Finished Goods Sheet downloaded');
+}
+document.addEventListener('click', function(ev){
+  const btnNewComponent = ev.target.closest('#btnNewComponent');
+  if(btnNewComponent){ openModal('New Component', componentForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitComponentBtn">Save Component</button>`); document.getElementById('submitComponentBtn').onclick = submitComponent; return; }
+  const editComponent = ev.target.closest('[data-edit-component]');
+  if(editComponent){ openModal('Edit Component', componentForm(editComponent.dataset.editComponent), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitComponentBtn">Save Component</button>`); document.getElementById('submitComponentBtn').onclick = submitComponent; return; }
+  const viewComponent = ev.target.closest('[data-view-component]');
+  if(viewComponent){ const cid=viewComponent.dataset.viewComponent; openModal('Component — '+esc(getComponent(cid).name), componentDetail(cid), `<button class="btn-soft" data-bs-dismiss="modal">Close</button>`); return; }
+  const downloadComponent = ev.target.closest('[data-download-component]');
+  if(downloadComponent){ downloadComponentSheet(downloadComponent.dataset.downloadComponent); return; }
+});
+
+/* ==========================================================================
+   READY FOR DISPATCH — dedicated view built on the Job Card Dispatch stage
+   ========================================================================== */
+function readyForDispatchRows(){
+  return companyScoped(DB.jobCards||[])
+    .filter(j=>j.stages['Final Inspection'] && j.stages['Final Inspection'].status==='done')
+    .map(j=>{
+      const so = DB.saleOrders.find(s=>s.id===j.soId);
+      const cust = so ? getCustomer(so.customerId) : null;
+      const fi = j.stages['Final Inspection'];
+      const lastFi = fi.entries[fi.entries.length-1];
+      const dispatchStage = j.stages.Dispatch;
+      const dispatched = dispatchStage && dispatchStage.status==='done';
+      const lastDispatch = dispatchStage && dispatchStage.entries[dispatchStage.entries.length-1];
+      return {
+        jc: j,
+        customerName: cust?cust.name:'-',
+        productName: j.item,
+        drawingNumber: (so&&so.drawingNo) || (lastFi&&lastFi.drawingNumber) || '-',
+        partName: (lastFi&&lastFi.partName) || '-',
+        vehicleNo: (lastDispatch&&lastDispatch.vehicleNo) || '-',
+        dispatched
+      };
+    });
+}
+function renderReadyForDispatch(){
+  const rows = readyForDispatchRows();
+  return `
+    <div class="page-head"><div><h3>Ready for Dispatch</h3><div class="desc">${esc(currentCompany().name)} &middot; job cards cleared at Final Inspection, awaiting or completed dispatch</div></div></div>
+    <div class="card-pp">
+      <table class="pp-table">
+        <thead><tr><th>Job Card</th><th>Customer Name</th><th>Product Name</th><th>Drawing No.</th><th>Part Name</th><th>Vehicle No.</th><th>Dispatch Status</th><th></th></tr></thead>
+        <tbody>${rows.map(r=>`<tr>
+          <td class="mono">${r.jc.id}</td>
+          <td>${esc(r.customerName)}</td>
+          <td>${esc(r.productName)}</td>
+          <td class="mono">${esc(r.drawingNumber)}</td>
+          <td>${esc(r.partName)}</td>
+          <td class="mono">${esc(r.vehicleNo)}</td>
+          <td><span class="badge-pp ${r.dispatched?'badge-green':'badge-amber'}">${r.dispatched?'DISPATCHED':'PENDING'}</span></td>
+          <td>${r.dispatched?'':`<button class="btn-soft" data-record-dispatch="${r.jc.id}"><i class="fa-solid fa-truck-fast me-1"></i>Record Dispatch</button>`}</td>
+        </tr>`).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No job cards have cleared Final Inspection yet</div></td></tr>`}</tbody>
+      </table>
+    </div>
+  `;
+}
+function recordDispatchForm(jcId){
+  return `
+    <div class="row g-3">
+      <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" id="rdDate" value="${todayISO()}"></div>
+      <div class="col-6"><label class="form-label">MACHINE</label>${loggedMachineSelectHtml('rdMachine','')}</div>
+      <div class="col-4"><label class="form-label">QTY DISPATCHED</label><input type="number" class="form-control" id="rdQty" value="0"></div>
+      <div class="col-4"><label class="form-label">VEHICLE NO. *</label><input class="form-control" id="rdVehicle" placeholder="TN-38-AB-1234"></div>
+      <div class="col-4"><label class="form-label">DRIVER NAME</label><input class="form-control" id="rdDriver" placeholder="Driver name"></div>
+    </div>
+  `;
+}
+function submitRecordDispatch(jcId){
+  const j = DB.jobCards.find(x=>x.id===jcId);
+  if(!j) return;
+  const vehicleNo = document.getElementById('rdVehicle').value.trim();
+  if(!vehicleNo){ toast('Vehicle number is required'); return; }
+  j.stages.Dispatch.entries.push({
+    id:uid('E'), date:document.getElementById('rdDate').value||todayISO(),
+    machineSelect:document.getElementById('rdMachine').value,
+    qtyProduced:Number(document.getElementById('rdQty').value)||0,
+    vehicleNo, driverName:document.getElementById('rdDriver').value
+  });
+  if(j.stages.Dispatch.status==='pending') j.stages.Dispatch.status='in-progress';
+  jcCompleteStage(jcId, 'Dispatch');
+  closeModal(); STATE.view='readyfordispatch'; renderShell();
+  toast(jcId+' marked as dispatched');
+}
+document.addEventListener('click', function(ev){
+  const recordDispatchBtn = ev.target.closest('[data-record-dispatch]');
+  if(recordDispatchBtn){
+    const jcId = recordDispatchBtn.dataset.recordDispatch;
+    openModal('Record Dispatch — '+jcId, recordDispatchForm(jcId), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitRD">Mark Dispatched</button>`);
+    document.getElementById('submitRD').onclick = ()=>submitRecordDispatch(jcId);
+    return;
+  }
 });
 
 function toast(msg){
@@ -1781,7 +1994,7 @@ function jcAddEntry(jcId, stage){
   } else if(stage==='Machining'){
     entry = {...entry, machineId:g('ent_machine').value, operationNo:Number(g('ent_opno').value)||null, hour:g('ent_hour').value, processType:g('ent_process').value, qtyProduced:Number(g('ent_qty').value)||0, operator:g('ent_operator').value};
   } else if(stage==='Final Inspection'){
-    entry = {...entry, machineSelect:g('ent_machinesel').value, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
+    entry = {...entry, customerName:g('ent_customername').value, productName:g('ent_productname').value, drawingNumber:g('ent_drawingno').value, partName:g('ent_partname').value, machineSelect:g('ent_machinesel').value, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
   } else if(stage==='Dispatch'){
     entry = {...entry, machineSelect:g('ent_machinesel').value, qtyProduced:Number(g('ent_qty').value)||0, vehicleNo:g('ent_vehicle').value, driverName:g('ent_driver').value};
   }
@@ -1865,10 +2078,16 @@ function submitScrapLog(jcId, stage){
 }
 
 function reworkForm(jcId){
+  const j = DB.jobCards.find(x=>x.id===jcId);
+  const fi = j && j.stages['Final Inspection'];
+  const totalRejected = fi ? fi.entries.reduce((s,e)=>s+(e.qtyRejected||0),0) : 0;
+  const alreadySent = DB.reworkEntries.filter(r=>r.jobCardId===jcId && r.stage==='Final Inspection').reduce((s,r)=>s+r.qty,0);
+  const suggestedQty = Math.max(0, totalRejected - alreadySent);
   return `
     <div class="row g-3">
+      <div class="col-12" style="font-size:12px;color:var(--pp-stone-500)">Total rejected at Final Inspection: <b>${totalRejected}</b> &middot; Already sent to rework: <b>${alreadySent}</b></div>
       <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" id="rwDate" value="${todayISO()}"></div>
-      <div class="col-6"><label class="form-label">QTY FOR REWORK</label><input type="number" class="form-control" id="rwQty" value="5"></div>
+      <div class="col-6"><label class="form-label">QTY FOR REWORK (Rework Input)</label><input type="number" class="form-control" id="rwQty" value="${suggestedQty||5}"></div>
       <div class="col-12"><label class="form-label">REASON</label><input class="form-control" id="rwReason" placeholder="e.g. Dia out of tolerance"></div>
       <div class="col-12"><label class="form-label">ACTION TAKEN</label><input class="form-control" id="rwAction" placeholder="e.g. Re-machined on CNC-01"></div>
       <div class="col-6"><label class="form-label">REWORKED BY</label><input class="form-control" id="rwBy" placeholder="Operator name"></div>
@@ -3033,7 +3252,9 @@ function renderMain(){
     saleorders: renderSaleOrders,
     purchaseorders: renderPurchaseOrders,
     vendors: renderVendors,
+    components: renderComponents,
     jobcards: renderJobCards,
+    readyfordispatch: renderReadyForDispatch,
     machinemaster: renderMachineMaster,
     reportCycleTime: renderCycleTimeReport,
     reportToolBased: renderToolBasedReport,
@@ -3540,8 +3761,8 @@ function downloadStageReport(jcId, stage){
     rows.push(['Date','Hour','Machine','Operation No','Process Type','Qty Produced','Operator']);
     st.entries.forEach(e=>rows.push([e.date, e.hour, getMachine(e.machineId)?.name||'', e.operationNo, e.processType, e.qtyProduced, e.operator]));
   } else if(stage==='Final Inspection'){
-    rows.push(['Date','Machine','Qty Checked','Qty Passed','Qty Rejected','Inspector','Remarks']);
-    st.entries.forEach(e=>rows.push([e.date, e.machineSelect, e.qtyChecked, e.qtyPassed, e.qtyRejected, e.inspector, e.remarks]));
+    rows.push(['Date','Customer Name','Product Name','Drawing Number','Part Name','Machine','Qty Checked','Qty Passed','Qty Rejected','Inspector','Remarks']);
+    st.entries.forEach(e=>rows.push([e.date, e.customerName, e.productName, e.drawingNumber, e.partName, e.machineSelect, e.qtyChecked, e.qtyPassed, e.qtyRejected, e.inspector, e.remarks]));
   } else if(stage==='Dispatch'){
     rows.push(['Date','Machine','Qty Dispatched','Vehicle No','Driver']);
     st.entries.forEach(e=>rows.push([e.date, e.machineSelect, e.qtyProduced, e.vehicleNo, e.driverName]));
@@ -3555,7 +3776,7 @@ const LOGGED_MACHINE_OPTIONS = ['Machine 1','Machine 2','Machine 1 & Machine 2']
 function loggedMachineSelectHtml(id, selected){
   return `<select class="form-select form-select-sm" id="${id}"><option value="">-</option>${LOGGED_MACHINE_OPTIONS.map(m=>`<option ${selected===m?'selected':''}>${m}</option>`).join('')}</select>`;
 }
-function entryFieldsHtml(stage, machines, e){
+function entryFieldsHtml(stage, machines, e, jc){
   e = e || {};
   const v = (val, def)=> (val!==undefined && val!==null) ? val : def;
   if(stage==='Allocation'){
@@ -3608,12 +3829,19 @@ function entryFieldsHtml(stage, machines, e){
     `;
   }
   if(stage==='Final Inspection'){
+    const so = jc && jc.soId ? DB.saleOrders.find(s=>s.id===jc.soId) : null;
+    const cust = so ? getCustomer(so.customerId) : null;
+    const comp = (DB.components||[]).find(cp=>cp.companyId===(jc&&jc.companyId) && so && cp.name===so.item);
     return `
+      <div class="col-3"><label class="form-label">CUSTOMER NAME</label><input class="form-control form-control-sm" id="ent_customername" value="${esc(v(e.customerName, cust?cust.name:''))}" readonly></div>
+      <div class="col-3"><label class="form-label">PRODUCT NAME</label><input class="form-control form-control-sm" id="ent_productname" value="${esc(v(e.productName, so?so.item:''))}" readonly></div>
+      <div class="col-3"><label class="form-label">DRAWING NUMBER</label><input class="form-control form-control-sm" id="ent_drawingno" value="${esc(v(e.drawingNumber, (so&&so.drawingNo)||(comp&&comp.drawingNo)||''))}" readonly></div>
+      <div class="col-3"><label class="form-label">PART NAME</label><input class="form-control form-control-sm" id="ent_partname" placeholder="Part name" value="${esc(v(e.partName, (comp&&comp.name)||''))}"></div>
       <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" id="ent_date" value="${v(e.date,todayISO())}"></div>
       <div class="col-3"><label class="form-label">MACHINE</label>${loggedMachineSelectHtml('ent_machinesel', e.machineSelect)}</div>
-      <div class="col-3"><label class="form-label">QTY CHECKED</label><input type="number" class="form-control form-control-sm" id="ent_qtychecked" value="${v(e.qtyChecked,50)}"></div>
-      <div class="col-2"><label class="form-label">QTY PASSED</label><input type="number" class="form-control form-control-sm" id="ent_qtypassed" value="${v(e.qtyPassed,47)}"></div>
-      <div class="col-1"><label class="form-label">QTY REJ.</label><input type="number" class="form-control form-control-sm" id="ent_qtyrejected" value="${v(e.qtyRejected,3)}"></div>
+      <div class="col-2"><label class="form-label">QTY CHECKED</label><input type="number" class="form-control form-control-sm" id="ent_qtychecked" value="${v(e.qtyChecked,50)}"></div>
+      <div class="col-1"><label class="form-label">PASSED</label><input type="number" class="form-control form-control-sm" id="ent_qtypassed" value="${v(e.qtyPassed,47)}"></div>
+      <div class="col-1"><label class="form-label">REJ.</label><input type="number" class="form-control form-control-sm" id="ent_qtyrejected" value="${v(e.qtyRejected,3)}"></div>
       <div class="col-4"><label class="form-label">INSPECTOR</label><input class="form-control form-control-sm" id="ent_inspector" placeholder="Name" value="${esc(v(e.inspector,''))}"></div>
       <div class="col-8"><label class="form-label">REMARKS</label><input class="form-control form-control-sm" id="ent_remarks" placeholder="Rejection reason if any" value="${esc(v(e.remarks,''))}"></div>
     `;
@@ -3641,7 +3869,7 @@ function renderStageTab(j, stage){
 
   const isEditing = STATE.jcEditingEntryId && STATE.jcEditingEntryStage===stage;
   const editingEntry = isEditing ? st.entries.find(x=>x.id===STATE.jcEditingEntryId) : null;
-  const fieldsHtml = entryFieldsHtml(stage, machines, editingEntry);
+  const fieldsHtml = entryFieldsHtml(stage, machines, editingEntry, j);
   const entriesHtml = renderStageEntries(j, stage, st.entries);
 
   return `
@@ -3658,8 +3886,8 @@ function renderStageTab(j, stage){
         ` : `
           <button class="btn btn-pp btn-sm" data-jc-add-entry="${j.id}" data-stage="${stage}"><i class="fa-solid fa-floppy-disk me-1"></i>Save Entry</button>
           ${st.status!=='done' ? `<button class="btn-soft" data-jc-complete-stage="${j.id}" data-stage="${stage}"><i class="fa-solid fa-check me-1"></i>Mark Stage Complete & Move Next</button>` : ''}
-          <button class="btn-soft" data-jc-scrap="${j.id}" data-stage="${stage}"><i class="fa-solid fa-trash-can me-1"></i>Log Scrap</button>
-          ${stage==='Final Inspection' ? `<button class="btn-soft" data-jc-rework="${j.id}"><i class="fa-solid fa-arrows-rotate me-1"></i>Send to Rework</button>` : ''}
+          ${stage!=='Final Inspection' ? `<button class="btn-soft" data-jc-scrap="${j.id}" data-stage="${stage}"><i class="fa-solid fa-trash-can me-1"></i>Log Scrap</button>` : ''}
+          ${stage==='Final Inspection' ? `<button class="btn-soft" data-jc-rework="${j.id}"><i class="fa-solid fa-arrows-rotate me-1"></i>Send Rejected Qty to Rework</button>` : ''}
         `}
       </div>
     </div>
@@ -3699,8 +3927,8 @@ function renderStageEntries(j, stage, entries){
     </tbody></table>`;
   }
   if(stage==='Final Inspection'){
-    return `<table class="pp-table"><thead><tr><th>Date</th><th>Machine</th><th>Checked</th><th>Passed</th><th>Rejected</th><th>Inspector</th><th>Remarks</th><th></th></tr></thead><tbody>
-    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td>${esc(e.machineSelect||'-')}</td><td class="mono">${e.qtyChecked}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${e.qtyPassed}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${e.qtyRejected}</td><td>${esc(e.inspector||'-')}</td><td>${esc(e.remarks||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
+    return `<table class="pp-table"><thead><tr><th>Date</th><th>Part Name</th><th>Machine</th><th>Checked</th><th>Passed</th><th>Rejected</th><th>Inspector</th><th>Remarks</th><th></th></tr></thead><tbody>
+    ${entries.map(e=>`<tr><td>${fmtDate(e.date)}</td><td>${esc(e.partName||'-')}</td><td>${esc(e.machineSelect||'-')}</td><td class="mono">${e.qtyChecked}</td><td class="mono" style="color:var(--pp-green);font-weight:700">${e.qtyPassed}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${e.qtyRejected}</td><td>${esc(e.inspector||'-')}</td><td>${esc(e.remarks||'-')}</td>${editIcon(e.id)}</tr>`).join('')}
     </tbody></table>`;
   }
   if(stage==='Dispatch'){
@@ -3728,7 +3956,7 @@ function jcUpdateEntry(jcId, stage, entryId){
   } else if(stage==='Machining'){
     updated = {...updated, machineId:g('ent_machine').value, operationNo:Number(g('ent_opno').value)||null, hour:g('ent_hour').value, processType:g('ent_process').value, qtyProduced:Number(g('ent_qty').value)||0, operator:g('ent_operator').value};
   } else if(stage==='Final Inspection'){
-    updated = {...updated, date:g('ent_date').value, machineSelect:g('ent_machinesel').value, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
+    updated = {...updated, date:g('ent_date').value, customerName:g('ent_customername').value, productName:g('ent_productname').value, drawingNumber:g('ent_drawingno').value, partName:g('ent_partname').value, machineSelect:g('ent_machinesel').value, qtyChecked:Number(g('ent_qtychecked').value)||0, qtyPassed:Number(g('ent_qtypassed').value)||0, qtyRejected:Number(g('ent_qtyrejected').value)||0, inspector:g('ent_inspector').value, remarks:g('ent_remarks').value};
   } else if(stage==='Dispatch'){
     updated = {...updated, date:g('ent_date').value, machineSelect:g('ent_machinesel').value, qtyProduced:Number(g('ent_qty').value)||0, vehicleNo:g('ent_vehicle').value, driverName:g('ent_driver').value};
   }
@@ -5274,6 +5502,12 @@ function seedDB(){
     { id:'FI8', companyId:'C2', name:'Storage Bin - SB150', unit:'Pcs', currentStock:40, lowStockLevel:50, highStockLevel:800 }
   ];
 
+  const components = [
+    { id:'CMP1', companyId:'C1', name:'Flange Forging FL40', customerId:'CU-THT-1', drawingNo:'FL40-REV3', material:'Steel Round Bar 40mm', diameter:40.0, length:120.5, weight:3.15, tolerance:'±0.05mm', remarks:'Standard flange forging for Ashok Leyland' },
+    { id:'CMP2', companyId:'C1', name:'Shaft Forging SH60', customerId:'CU-THT-2', drawingNo:'SH60-REV1', material:'Steel Round Bar 60mm', diameter:60.0, length:150.0, weight:5.4, tolerance:'±0.08mm', remarks:'' },
+    { id:'CMP3', companyId:'C3', name:'Hub Forging HB50', customerId:'CU-STF-1', drawingNo:'HB50-REV2', material:'Steel Round Bar 50mm', diameter:50.2, length:110.4, weight:2.9, tolerance:'±0.05mm', remarks:'' }
+  ];
+
   const saleOrders = [
     { id:'SO-THT-1001', companyId:'C1', customerId:'CU-THT-1', item:'Flange Forging FL40', hsn:'7326', drawingNo:'FL40-REV3', qty:500, rate:420, gstPct:18, advanceReceived:50000, orderDate:'2026-08-05', dueDate:'2026-08-30', priority:'high', paymentTerms:'Net 30', deliveryTerms:'Ex-works', instructions:'Palletized packing, 50 pcs per pallet', status:'in-progress' },
     { id:'SO-THT-1002', companyId:'C1', customerId:'CU-THT-2', item:'Shaft Forging SH60', hsn:'7326', drawingNo:'SH60-REV1', qty:200, rate:680, gstPct:18, advanceReceived:0, orderDate:'2026-08-10', dueDate:'2026-09-02', priority:'medium', paymentTerms:'Net 45', deliveryTerms:'FOR destination', instructions:'', status:'in-progress' },
@@ -5662,7 +5896,7 @@ function seedDB(){
   ];
 
   return {
-    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes,
+    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes, components,
     saleOrders, purchaseOrders, STAGES, jobCards, plasticBatches, outsourcePOs,
     returns, debitNotes, scrapEntries, reworkEntries, assetCategories, assets,
     invoices, deliveryChallans, paymentReceipts, ewayBills,
@@ -5761,6 +5995,8 @@ function migrateDB(db){
     if(f.lowStockLevel===undefined) f.lowStockLevel = Math.max(1, Math.round((f.currentStock||0)*0.15));
     if(f.highStockLevel===undefined) f.highStockLevel = Math.max(f.currentStock||0, (f.lowStockLevel||1)*4);
   });
+
+  db.components = db.components || [];
 
   if(!db.tools){
     db.tools = [];

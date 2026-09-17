@@ -2613,6 +2613,7 @@ function submitNewReturn(){
 /* ==========================================================================
    ASSET MANAGEMENT (dynamic categories)
    ========================================================================== */
+const ASSET_SHOPS = ['Cutting Shop','Forging Shop','Machining Shop','Finishing Shop','Tool Room','Stores','Office','Molding Shop'];
 function renderAssets(){
   const list = companyScoped(DB.assets);
   return `
@@ -2626,38 +2627,140 @@ function renderAssets(){
     <div class="stat-strip">${DB.assetCategories.map(c=>`<div class="chip">${esc(c.name)}: <b>${list.filter(a=>a.categoryId===c.id).length}</b></div>`).join('')}</div>
     <div class="card-pp">
       <table class="pp-table">
-        <thead><tr><th>Asset Code</th><th>Name</th><th>Category</th><th>Purchase Date</th><th>Value</th><th>Location</th><th>Status</th></tr></thead>
+        <thead><tr><th>Asset Code</th><th>Name</th><th>Category</th><th>Shop</th><th>Purchase Date</th><th>Value</th><th>Assigned To</th><th>Status</th><th></th></tr></thead>
         <tbody>${list.map(a=>{
           const cat = DB.assetCategories.find(c=>c.id===a.categoryId);
+          const emp = a.assignedTo ? getEmp(a.assignedTo) : null;
           return `<tr>
             <td class="mono">${a.code}</td><td>${esc(a.name)}</td><td><span class="badge-pp badge-stone">${esc(cat?cat.name:'-')}</span></td>
-            <td>${fmtDate(a.purchaseDate)}</td><td class="mono">${inr(a.value)}</td><td>${esc(a.location)}</td>
-            <td><span class="badge-pp badge-green">${a.status.toUpperCase()}</span></td>
+            <td>${esc(a.shop||'-')}</td>
+            <td>${fmtDate(a.purchaseDate)}</td><td class="mono">${inr(a.value)}</td>
+            <td>${emp?esc(emp.name):'<span style="color:var(--pp-stone-400)">Unassigned</span>'}</td>
+            <td><span class="badge-pp ${a.status==='active'?'badge-green':a.status==='maintenance'?'badge-amber':'badge-stone'}">${a.status.toUpperCase()}</span></td>
+            <td>
+              <span class="icon-btn" data-view-asset="${a.id}" title="View / Attachments"><i class="fa-solid fa-eye"></i></span>
+              <span class="icon-btn" data-edit-asset="${a.id}" title="Edit"><i class="fa-solid fa-pen"></i></span>
+            </td>
           </tr>`;
-        }).join('') || `<tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No assets recorded</div></td></tr>`}</tbody>
+        }).join('') || `<tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No assets recorded</div></td></tr>`}</tbody>
       </table>
     </div>
   `;
 }
-function newAssetForm(){
+window._tempAssetAttachments = [];
+function handleNewAssetAttachmentFiles(fileList){
+  const files = Array.from(fileList);
+  let pending = files.length;
+  if(!pending) return;
+  files.forEach(file=>{
+    const reader = new FileReader();
+    reader.onload = function(e){
+      window._tempAssetAttachments.push({ name:file.name, type:file.type, size:file.size, dataUrl:e.target.result, uploadDate:todayISO() });
+      pending--;
+      if(pending===0){ renderAttachmentPreviewList('astAttachmentPreview', window._tempAssetAttachments, true); }
+    };
+    reader.readAsDataURL(file);
+  });
+}
+function assetForm(assetId){
+  const a = assetId ? DB.assets.find(x=>x.id===assetId) : null;
+  const emps = companyScoped(DB.employees||[]).filter(e=>e.status==='active');
+  window._tempAssetAttachments = a ? (a.attachments||[]).slice() : [];
   return `
+    <input type="hidden" id="astId" value="${a?a.id:''}">
     <div class="row g-3">
-      <div class="col-12"><label class="form-label">ASSET NAME</label><input class="form-control" id="astName" placeholder="e.g. CNC-02"></div>
-      <div class="col-6"><label class="form-label">CATEGORY</label><select class="form-select" id="astCat">${DB.assetCategories.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
-      <div class="col-6"><label class="form-label">PURCHASE DATE</label><input type="date" class="form-control" id="astDate" value="${todayISO()}"></div>
-      <div class="col-6"><label class="form-label">VALUE (₹)</label><input type="number" class="form-control" id="astValue" value="100000"></div>
-      <div class="col-6"><label class="form-label">LOCATION</label><input class="form-control" id="astLoc" placeholder="e.g. Machining Bay"></div>
+      <div class="col-12"><label class="form-label">ASSET NAME *</label><input class="form-control" id="astName" value="${esc(a?a.name:'')}" placeholder="e.g. CNC-02"></div>
+      <div class="col-4"><label class="form-label">CATEGORY</label><select class="form-select" id="astCat">${DB.assetCategories.map(c=>`<option value="${c.id}" ${a&&a.categoryId===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></div>
+      <div class="col-4"><label class="form-label">SHOP</label><select class="form-select" id="astShop"><option value="">-</option>${ASSET_SHOPS.map(s=>`<option ${a&&a.shop===s?'selected':''}>${s}</option>`).join('')}</select></div>
+      <div class="col-4"><label class="form-label">LOCATION</label><input class="form-control" id="astLoc" value="${esc(a?a.location:'')}" placeholder="e.g. Bay 3"></div>
+      <div class="col-4"><label class="form-label">VALUE (₹)</label><input type="number" class="form-control" id="astValue" value="${a?a.value:100000}"></div>
+      <div class="col-4"><label class="form-label">STATUS</label><select class="form-select" id="astStatus"><option value="active" ${!a||a.status==='active'?'selected':''}>Active</option><option value="maintenance" ${a&&a.status==='maintenance'?'selected':''}>Under Maintenance</option><option value="retired" ${a&&a.status==='retired'?'selected':''}>Retired</option></select></div>
+      <div class="col-4"><label class="form-label">ASSIGNED TO</label><select class="form-select" id="astAssignedTo"><option value="">Unassigned</option>${emps.map(e=>`<option value="${e.id}" ${a&&a.assignedTo===e.id?'selected':''}>${esc(e.name)}</option>`).join('')}</select></div>
+
+      <div class="col-12 mt-2"><div class="nav-section" style="margin:0 0 4px">Important Dates</div></div>
+      <div class="col-4"><label class="form-label">PURCHASE DATE</label><input type="date" class="form-control" id="astDate" value="${a?a.purchaseDate:todayISO()}"></div>
+      <div class="col-4"><label class="form-label">WARRANTY EXPIRY</label><input type="date" class="form-control" id="astWarranty" value="${a&&a.warrantyExpiry?a.warrantyExpiry:''}"></div>
+      <div class="col-4"><label class="form-label">AMC / SERVICE DUE DATE</label><input type="date" class="form-control" id="astAmcDue" value="${a&&a.amcDueDate?a.amcDueDate:''}"></div>
+
+      <div class="col-12 mt-2"><div class="nav-section" style="margin:0 0 4px">Attachments (Invoice, Warranty Card, Photos etc.)</div></div>
+      <div class="col-12">
+        <input type="file" class="form-control" id="astAttachmentsInput" multiple>
+        <div id="astAttachmentPreview" class="mt-2" style="font-size:11.5px;color:var(--pp-stone-400)">${window._tempAssetAttachments.length ? window._tempAssetAttachments.map((f,idx)=>`
+          <div class="d-flex justify-content-between align-items-center py-1" style="border-bottom:1px solid var(--pp-stone-100)">
+            <div style="font-size:12px"><i class="fa-solid fa-paperclip me-1" style="color:var(--pp-stone-400)"></i>${esc(f.name)} <span style="color:var(--pp-stone-400)">(${fileSizeLabel(f.size)})</span></div>
+            <span class="icon-btn" data-remove-temp-asset-attachment="${idx}" title="Remove"><i class="fa-solid fa-xmark"></i></span>
+          </div>
+        `).join('') : 'No files attached yet'}</div>
+      </div>
     </div>
   `;
 }
-function submitNewAsset(){
+function submitAsset(){
   const c = currentCompany();
-  const existing = companyScoped(DB.assets).length;
-  DB.assets.push({ id:uid('AS'), companyId:c.id, categoryId:document.getElementById('astCat').value, name:document.getElementById('astName').value||'New Asset',
-    code:`${c.code}-AST-${String(existing+1).padStart(3,'0')}`, purchaseDate:document.getElementById('astDate').value, value:Number(document.getElementById('astValue').value)||0,
-    location:document.getElementById('astLoc').value, status:'active' });
+  const id = document.getElementById('astId').value;
+  const name = document.getElementById('astName').value.trim();
+  if(!name){ toast('Asset name is required'); return; }
+  const data = {
+    categoryId: document.getElementById('astCat').value,
+    name,
+    shop: document.getElementById('astShop').value,
+    location: document.getElementById('astLoc').value,
+    value: Number(document.getElementById('astValue').value)||0,
+    status: document.getElementById('astStatus').value,
+    assignedTo: document.getElementById('astAssignedTo').value || null,
+    purchaseDate: document.getElementById('astDate').value,
+    warrantyExpiry: document.getElementById('astWarranty').value,
+    amcDueDate: document.getElementById('astAmcDue').value,
+    attachments: window._tempAssetAttachments.slice()
+  };
+  if(id){
+    const existing = DB.assets.find(x=>x.id===id);
+    if(data.assignedTo && data.assignedTo!==existing.assignedTo) data.assignedDate = todayISO();
+    else if(!data.assignedTo) data.assignedDate = null;
+    else data.assignedDate = existing.assignedDate;
+    Object.assign(existing, data);
+    toast('Asset updated');
+  } else {
+    const existingCount = companyScoped(DB.assets).length;
+    data.assignedDate = data.assignedTo ? todayISO() : null;
+    DB.assets.push({ id:uid('AS'), companyId:c.id, code:`${c.code}-AST-${String(existingCount+1).padStart(3,'0')}`, ...data });
+    toast('Asset added');
+  }
+  window._tempAssetAttachments = [];
   saveDB(); closeModal(); STATE.view='assets'; renderShell();
-  toast('Asset added');
+}
+function assetDetail(assetId){
+  const a = DB.assets.find(x=>x.id===assetId);
+  if(!a) return `<div class="empty-state">Asset not found</div>`;
+  const cat = DB.assetCategories.find(c=>c.id===a.categoryId);
+  const emp = a.assignedTo ? getEmp(a.assignedTo) : null;
+  const attachments = a.attachments || [];
+  return `
+    <div class="row g-2 mb-3" style="font-size:12.8px">
+      <div class="col-4"><b>Asset Code:</b> <span class="mono">${a.code}</span></div>
+      <div class="col-4"><b>Category:</b> ${esc(cat?cat.name:'-')}</div>
+      <div class="col-4"><b>Shop:</b> ${esc(a.shop||'-')}</div>
+      <div class="col-4"><b>Location:</b> ${esc(a.location||'-')}</div>
+      <div class="col-4"><b>Value:</b> ${inr(a.value)}</div>
+      <div class="col-4"><b>Status:</b> <span class="badge-pp ${a.status==='active'?'badge-green':a.status==='maintenance'?'badge-amber':'badge-stone'}">${a.status.toUpperCase()}</span></div>
+      <div class="col-4"><b>Purchase Date:</b> ${fmtDate(a.purchaseDate)}</div>
+      <div class="col-4"><b>Warranty Expiry:</b> ${a.warrantyExpiry?fmtDate(a.warrantyExpiry):'-'}</div>
+      <div class="col-4"><b>AMC / Service Due:</b> ${a.amcDueDate?fmtDate(a.amcDueDate):'-'}</div>
+      <div class="col-6"><b>Assigned To:</b> ${emp?esc(emp.name)+' (since '+fmtDate(a.assignedDate)+')':'Unassigned'}</div>
+    </div>
+    <div class="card-pp">
+      <h6><i class="fa-solid fa-paperclip"></i> Attachments (${attachments.length})</h6>
+      ${attachments.length ? attachments.map((f,idx)=>`
+        <div class="d-flex justify-content-between align-items-center py-2" style="border-bottom:1px solid var(--pp-stone-100)">
+          <div style="font-size:12.5px"><i class="fa-solid fa-file me-2" style="color:var(--pp-stone-400)"></i>${esc(f.name)} <span style="color:var(--pp-stone-400)">(${fileSizeLabel(f.size)}) &middot; uploaded ${fmtDate(f.uploadDate)}</span></div>
+          <div class="d-flex gap-2">
+            <a class="btn-soft" href="${f.dataUrl}" target="_blank" rel="noopener"><i class="fa-solid fa-eye me-1"></i>Preview</a>
+            <a class="btn-soft" href="${f.dataUrl}" download="${esc(f.name)}"><i class="fa-solid fa-download me-1"></i>Download</a>
+          </div>
+        </div>
+      `).join('') : `<div class="empty-state"><i class="fa-solid fa-inbox"></i>No attachments uploaded</div>`}
+    </div>
+  `;
 }
 function newAssetCategoryForm(){
   return `<div class="row g-3"><div class="col-12"><label class="form-label">CATEGORY NAME</label><input class="form-control" id="acName" placeholder="e.g. Safety Equipment"></div></div>`;
@@ -3180,7 +3283,11 @@ document.addEventListener('click', function(ev){
 
   // Assets
   const btnNewAsset = ev.target.closest('#btnNewAsset');
-  if(btnNewAsset){ openModal('New Asset', newAssetForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitAsset">Add Asset</button>`); document.getElementById('submitAsset').onclick = submitNewAsset; return; }
+  if(btnNewAsset){ openModal('New Asset', assetForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitAssetBtn">Add Asset</button>`); document.getElementById('submitAssetBtn').onclick = submitAsset; return; }
+  const editAssetBtn = ev.target.closest('[data-edit-asset]');
+  if(editAssetBtn){ openModal('Edit Asset', assetForm(editAssetBtn.dataset.editAsset), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitAssetBtn">Save Asset</button>`); document.getElementById('submitAssetBtn').onclick = submitAsset; return; }
+  const viewAssetBtn = ev.target.closest('[data-view-asset]');
+  if(viewAssetBtn){ const aid=viewAssetBtn.dataset.viewAsset; openModal('Asset — '+esc(DB.assets.find(x=>x.id===aid).name), assetDetail(aid), `<button class="btn-soft" data-bs-dismiss="modal">Close</button>`, 'modal-lg'); return; }
   const btnNewAssetCategory = ev.target.closest('#btnNewAssetCategory');
   if(btnNewAssetCategory){ openModal('New Asset Category', newAssetCategoryForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitAssetCat">Add Category</button>`); document.getElementById('submitAssetCat').onclick = submitNewAssetCategory; return; }
 
@@ -4132,6 +4239,13 @@ document.addEventListener('click', function(ev){
     renderAttachmentPreviewList('empAttachmentPreview', window._tempAttachments, true);
     return;
   }
+  const removeTempAssetBtn = ev.target.closest('[data-remove-temp-asset-attachment]');
+  if(removeTempAssetBtn){
+    const idx = Number(removeTempAssetBtn.dataset.removeTempAssetAttachment);
+    window._tempAssetAttachments.splice(idx,1);
+    renderAttachmentPreviewList('astAttachmentPreview', window._tempAssetAttachments, true);
+    return;
+  }
 
   // Job Card: edit entry
   const jcEditEntryBtn = ev.target.closest('[data-jc-edit-entry]');
@@ -4179,6 +4293,10 @@ document.addEventListener('change', function(ev){
   if(ev.target.id === 'empMoreAttachmentsInput'){
     const empId = ev.target.dataset.addAttachmentFor;
     addMoreAttachments(empId, ev.target.files);
+    return;
+  }
+  if(ev.target.id === 'astAttachmentsInput'){
+    handleNewAssetAttachmentFiles(ev.target.files);
     return;
   }
 });

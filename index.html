@@ -737,7 +737,8 @@ const NAV_MAP = {
       {id:'machinemaster', label:'Machine & Process Master', icon:'fa-industry', onlyForge:true},
       {id:'plasticprod', label:'Plastic Production', icon:'fa-industry', onlyPlastic:true},
       {id:'outsourcepo', label:'Outsource Recycle PO', icon:'fa-recycle', onlyPlastic:true},
-      {id:'rework', label:'Rework History', icon:'fa-arrows-rotate'}
+      {id:'rework', label:'Rework History', icon:'fa-arrows-rotate'},
+      {id:'materialsupply', label:'Material Supply', icon:'fa-dolly'}
     ]},
     { section:'Inventory & Scrap', items:[
       {id:'inventory', label:'Inventory / Stock', icon:'fa-boxes-stacked'},
@@ -757,7 +758,8 @@ const NAV_MAP = {
       {id:'ewaybill', label:'E-Way Bill', icon:'fa-road'},
       {id:'payments', label:'Payment Receipts', icon:'fa-money-check-dollar'},
       {id:'outstanding', label:'Outstanding', icon:'fa-scale-unbalanced'},
-      {id:'reminders', label:'Payment & Purchase Reminders', icon:'fa-bell'}
+      {id:'reminders', label:'Payment & Purchase Reminders', icon:'fa-bell'},
+      {id:'ledger', label:'Accounts Ledger', icon:'fa-book'}
     ]},
     { section:'HRMS', items:[
       {id:'employees', label:'Employees', icon:'fa-id-badge'},
@@ -775,7 +777,8 @@ const NAV_MAP = {
       {id:'machinemaster', label:'Machine & Process Master', icon:'fa-industry', onlyForge:true},
       {id:'plasticprod', label:'Plastic Production', icon:'fa-industry', onlyPlastic:true},
       {id:'outsourcepo', label:'Outsource Recycle PO', icon:'fa-recycle', onlyPlastic:true},
-      {id:'rework', label:'Rework History', icon:'fa-arrows-rotate'}
+      {id:'rework', label:'Rework History', icon:'fa-arrows-rotate'},
+      {id:'materialsupply', label:'Material Supply', icon:'fa-dolly'}
     ]},
     { section:'Inventory', items:[
       {id:'inventory', label:'Inventory / Stock', icon:'fa-boxes-stacked'},
@@ -800,6 +803,7 @@ const NAV_MAP = {
       {id:'payments', label:'Payment Receipts', icon:'fa-money-check-dollar'},
       {id:'outstanding', label:'Outstanding', icon:'fa-scale-unbalanced'},
       {id:'reminders', label:'Payment & Purchase Reminders', icon:'fa-bell'},
+      {id:'ledger', label:'Accounts Ledger', icon:'fa-book'},
       {id:'returns', label:'Returns / Debit Note', icon:'fa-rotate-left'}
     ]}
   ],
@@ -888,6 +892,7 @@ function renderMain(){
     plasticprod: renderPlasticProd,
     outsourcepo: renderOutsourcePO,
     rework: renderRework,
+    materialsupply: renderMaterialSupply,
     inventory: renderInventory,
     scrap: renderScrap,
     returns: renderReturns,
@@ -898,6 +903,7 @@ function renderMain(){
     payments: renderPayments,
     outstanding: renderOutstanding,
     reminders: renderReminders,
+    ledger: renderLedgerModule,
     employees: renderEmployees,
     attendance: renderAttendance,
     shifts: renderShifts,
@@ -1510,6 +1516,107 @@ document.addEventListener('click', function(ev){
     document.getElementById('submitRD').onclick = ()=>submitRecordDispatch(jcId);
     return;
   }
+});
+
+/* ==========================================================================
+   MATERIAL SUPPLY — Material Supply -> Product -> Finished Goods
+   (incl. Raw Product Supply by Customer / job-work)
+   ========================================================================== */
+function renderMaterialSupply(){
+  const list = companyScoped(DB.materialSupplies||[]).sort((a,b)=>b.date.localeCompare(a.date));
+  const totalSupplied = list.reduce((s,m)=>s+(m.suppliedQty||0),0);
+  const totalProduct = list.reduce((s,m)=>s+(m.productQty||0),0);
+  const totalFinished = list.reduce((s,m)=>s+(m.finishedQty||0),0);
+  return `
+    <div class="page-head">
+      <div><h3>Material Supply</h3><div class="desc">${esc(currentCompany().name)} &middot; Material Supply &rarr; Product &rarr; Finished Goods, incl. raw material supplied by customers for job-work</div></div>
+      <div class="page-head-right"><button class="btn btn-pp" id="btnNewMaterialSupply"><i class="fa-solid fa-plus me-1"></i>New Entry</button></div>
+    </div>
+    <div class="kpi-row">
+      <div class="kpi-card blue"><div class="lbl">Material Supply</div><div class="val">${totalSupplied.toLocaleString('en-IN')}</div><div class="sub">total qty supplied</div></div>
+      <div class="kpi-card amber"><div class="lbl">Product</div><div class="val">${totalProduct.toLocaleString('en-IN')}</div><div class="sub">total qty in process</div></div>
+      <div class="kpi-card green"><div class="lbl">Finished Goods</div><div class="val">${totalFinished.toLocaleString('en-IN')}</div><div class="sub">total qty finished</div></div>
+    </div>
+    <div class="card-pp">
+      <table class="pp-table">
+        <thead><tr><th>Date</th><th>Source</th><th>Party</th><th>Material</th><th>Supply Qty</th><th>Product Qty</th><th>Finished Qty</th><th>Yield</th><th></th></tr></thead>
+        <tbody>${list.map(m=>{
+          const party = m.source==='Customer' ? getCustomer(m.partyId) : getVendor(m.partyId);
+          const yieldPct = m.suppliedQty ? Math.round((m.finishedQty||0)/m.suppliedQty*100) : null;
+          return `<tr>
+            <td>${fmtDate(m.date)}</td>
+            <td><span class="badge-pp ${m.source==='Customer'?'badge-purple':'badge-blue'}">${m.source.toUpperCase()}</span></td>
+            <td>${esc(party?party.name:'-')}</td>
+            <td>${esc(m.material)}</td>
+            <td class="mono">${m.suppliedQty} ${esc(m.unit)}</td>
+            <td class="mono">${m.productQty} ${esc(m.unit)}</td>
+            <td class="mono">${m.finishedQty} ${esc(m.unit)}</td>
+            <td>${yieldPct!=null?yieldPct+'%':'-'}</td>
+            <td><span class="icon-btn" data-edit-material-supply="${m.id}" title="Edit"><i class="fa-solid fa-pen"></i></span></td>
+          </tr>`;
+        }).join('') || `<tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No material supply entries yet</div></td></tr>`}</tbody>
+      </table>
+    </div>
+  `;
+}
+function materialSupplyForm(msId){
+  const m = msId ? (DB.materialSupplies||[]).find(x=>x.id===msId) : null;
+  const custs = companyScoped(DB.customers||[]);
+  const vends = companyScoped(DB.vendors||[]);
+  const source = m ? m.source : 'Vendor';
+  return `
+    <input type="hidden" id="msId" value="${m?m.id:''}">
+    <div class="row g-3">
+      <div class="col-6"><label class="form-label">SOURCE *</label>
+        <select class="form-select" id="msSource" onchange="document.getElementById('msPartyWrap').innerHTML = this.value==='Customer' ? document.getElementById('msPartyCustTpl').innerHTML : document.getElementById('msPartyVendTpl').innerHTML;">
+          <option value="Vendor" ${source==='Vendor'?'selected':''}>Vendor (we purchase raw material)</option>
+          <option value="Customer" ${source==='Customer'?'selected':''}>Customer (raw material supplied by customer for job-work)</option>
+        </select>
+      </div>
+      <div class="col-6" id="msPartyWrap">
+        ${source==='Customer'
+          ? `<label class="form-label">CUSTOMER</label><select class="form-select" id="msParty">${custs.map(cu=>`<option value="${cu.id}" ${m&&m.partyId===cu.id?'selected':''}>${esc(cu.name)}</option>`).join('')}</select>`
+          : `<label class="form-label">VENDOR</label><select class="form-select" id="msParty">${vends.map(v=>`<option value="${v.id}" ${m&&m.partyId===v.id?'selected':''}>${esc(v.name)}</option>`).join('')}</select>`}
+      </div>
+      <div class="col-6"><label class="form-label">MATERIAL *</label><input class="form-control" id="msMaterial" value="${esc(m?m.material:'')}" placeholder="e.g. Steel Round Bar 40mm"></div>
+      <div class="col-6"><label class="form-label">UNIT</label><input class="form-control" id="msUnit" value="${esc(m?m.unit:'Kg')}"></div>
+      <div class="col-4"><label class="form-label">MATERIAL SUPPLY QTY *</label><input type="number" class="form-control" id="msSuppliedQty" value="${m?m.suppliedQty:100}"></div>
+      <div class="col-4"><label class="form-label">PRODUCT QTY</label><input type="number" class="form-control" id="msProductQty" value="${m?m.productQty:0}" title="Quantity converted into in-process product"></div>
+      <div class="col-4"><label class="form-label">FINISHED GOODS QTY</label><input type="number" class="form-control" id="msFinishedQty" value="${m?m.finishedQty:0}"></div>
+      <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" id="msDate" value="${m?m.date:todayISO()}"></div>
+      <div class="col-12"><label class="form-label">REMARKS</label><input class="form-control" id="msRemarks" value="${esc(m?m.remarks:'')}"></div>
+    </div>
+    <template id="msPartyCustTpl"><label class="form-label">CUSTOMER</label><select class="form-select" id="msParty">${custs.map(cu=>`<option value="${cu.id}">${esc(cu.name)}</option>`).join('')}</select></template>
+    <template id="msPartyVendTpl"><label class="form-label">VENDOR</label><select class="form-select" id="msParty">${vends.map(v=>`<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select></template>
+  `;
+}
+function submitMaterialSupply(){
+  const c = currentCompany();
+  DB.materialSupplies = DB.materialSupplies||[];
+  const id = document.getElementById('msId').value;
+  const material = document.getElementById('msMaterial').value.trim();
+  if(!material){ toast('Material is required'); return; }
+  const partySel = document.getElementById('msParty');
+  const data = {
+    source: document.getElementById('msSource').value,
+    partyId: partySel ? partySel.value : '',
+    material,
+    unit: document.getElementById('msUnit').value || 'Kg',
+    suppliedQty: Number(document.getElementById('msSuppliedQty').value)||0,
+    productQty: Number(document.getElementById('msProductQty').value)||0,
+    finishedQty: Number(document.getElementById('msFinishedQty').value)||0,
+    date: document.getElementById('msDate').value||todayISO(),
+    remarks: document.getElementById('msRemarks').value
+  };
+  if(id){ Object.assign(DB.materialSupplies.find(x=>x.id===id), data); toast('Material supply entry updated'); }
+  else { DB.materialSupplies.push({ id:uid('MS'), companyId:c.id, ...data }); toast('Material supply entry added'); }
+  saveDB(); closeModal(); STATE.view='materialsupply'; renderShell();
+}
+document.addEventListener('click', function(ev){
+  const btnNewMS = ev.target.closest('#btnNewMaterialSupply');
+  if(btnNewMS){ openModal('New Material Supply Entry', materialSupplyForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitMSBtn">Save Entry</button>`); document.getElementById('submitMSBtn').onclick = submitMaterialSupply; return; }
+  const editMS = ev.target.closest('[data-edit-material-supply]');
+  if(editMS){ openModal('Edit Material Supply Entry', materialSupplyForm(editMS.dataset.editMaterialSupply), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitMSBtn">Save Entry</button>`); document.getElementById('submitMSBtn').onclick = submitMaterialSupply; return; }
 });
 
 function toast(msg){
@@ -3116,6 +3223,145 @@ document.addEventListener('click', function(ev){
 });
 
 /* ==========================================================================
+   ACCOUNTS LEDGER — manual Journal Entries feeding Ledger, Trial Balance
+   and Profit & Loss. Supports Cash, Tools, Raw Materials and other heads.
+   ========================================================================== */
+function accountHeadsFor(){ return companyScoped(DB.accountHeads||[]); }
+function getAccountHead(id){ return (DB.accountHeads||[]).find(a=>a.id===id); }
+function journalEntriesFor(){ return companyScoped(DB.journalEntries||[]); }
+function renderLedgerModule(){
+  STATE.acctTab = STATE.acctTab || 'journal';
+  return `
+    <div class="page-head">
+      <div><h3>Accounts Ledger</h3><div class="desc">${esc(currentCompany().name)} &middot; Journal Entries, Ledger, Trial Balance &amp; Profit &amp; Loss</div></div>
+      ${STATE.acctTab==='journal'?`<div class="page-head-right"><button class="btn btn-pp" id="btnNewJournalEntry"><i class="fa-solid fa-plus me-1"></i>New Journal Entry</button></div>`:''}
+    </div>
+    <div class="tab-pp">
+      <div class="t ${STATE.acctTab==='journal'?'active':''}" data-acct-tab="journal">Journal Entries</div>
+      <div class="t ${STATE.acctTab==='ledger'?'active':''}" data-acct-tab="ledger">Ledger</div>
+      <div class="t ${STATE.acctTab==='trialbalance'?'active':''}" data-acct-tab="trialbalance">Trial Balance</div>
+      <div class="t ${STATE.acctTab==='pnl'?'active':''}" data-acct-tab="pnl">Profit &amp; Loss</div>
+    </div>
+    ${STATE.acctTab==='journal' ? renderJournalEntries() : STATE.acctTab==='ledger' ? renderLedgerView() : STATE.acctTab==='trialbalance' ? renderTrialBalance() : renderProfitLoss()}
+  `;
+}
+function renderJournalEntries(){
+  const list = journalEntriesFor().slice().sort((a,b)=>b.date.localeCompare(a.date));
+  return `
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Date</th><th>Account</th><th>Type</th><th>Debit</th><th>Credit</th><th>Narration</th></tr></thead>
+      <tbody>${list.map(j=>{
+        const acc = getAccountHead(j.accountId);
+        return `<tr><td>${fmtDate(j.date)}</td><td>${esc(acc?acc.name:'-')}</td><td><span class="badge-pp ${j.drCr==='debit'?'badge-blue':'badge-amber'}">${j.drCr.toUpperCase()}</span></td>
+          <td class="mono">${j.drCr==='debit'?inr(j.amount):'-'}</td><td class="mono">${j.drCr==='credit'?inr(j.amount):'-'}</td><td>${esc(j.narration||'-')}</td></tr>`;
+      }).join('') || `<tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No journal entries posted yet</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function journalEntryForm(){
+  const heads = accountHeadsFor();
+  return `
+    <div class="row g-3">
+      <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" id="jeDate" value="${todayISO()}"></div>
+      <div class="col-6"><label class="form-label">ACCOUNT *</label><select class="form-select" id="jeAccount">${heads.map(h=>`<option value="${h.id}">${esc(h.name)} (${h.type})</option>`).join('')}</select></div>
+      <div class="col-6"><label class="form-label">TYPE *</label><select class="form-select" id="jeDrCr"><option value="debit">Debit</option><option value="credit">Credit</option></select></div>
+      <div class="col-6"><label class="form-label">AMOUNT (₹) *</label><input type="number" class="form-control" id="jeAmount" value="1000"></div>
+      <div class="col-12"><label class="form-label">NARRATION</label><input class="form-control" id="jeNarration" placeholder="e.g. Cash paid for tool purchase"></div>
+    </div>
+  `;
+}
+function submitJournalEntry(){
+  const c = currentCompany();
+  DB.journalEntries = DB.journalEntries||[];
+  const accountId = document.getElementById('jeAccount').value;
+  if(!accountId){ toast('Add an account head first'); return; }
+  const amount = Number(document.getElementById('jeAmount').value)||0;
+  if(amount<=0){ toast('Amount must be greater than zero'); return; }
+  DB.journalEntries.push({
+    id:uid('JE'), companyId:c.id, date:document.getElementById('jeDate').value||todayISO(),
+    accountId, drCr:document.getElementById('jeDrCr').value, amount,
+    narration:document.getElementById('jeNarration').value
+  });
+  saveDB(); closeModal(); STATE.view='ledger'; renderShell();
+  toast('Journal entry posted');
+}
+function renderLedgerView(){
+  const heads = accountHeadsFor();
+  STATE.ledgerAccountId = STATE.ledgerAccountId || (heads[0]?heads[0].id:'');
+  const entries = journalEntriesFor().filter(j=>j.accountId===STATE.ledgerAccountId).sort((a,b)=>a.date.localeCompare(b.date));
+  let running = 0;
+  const rows = entries.map(j=>{ running += j.drCr==='debit'?j.amount:-j.amount; return {...j, running}; });
+  return `
+    <div class="row g-3 mb-2"><div class="col-4"><label class="form-label">SELECT ACCOUNT</label>
+      <select class="form-select" id="ledgerAccountSelect">${heads.map(h=>`<option value="${h.id}" ${h.id===STATE.ledgerAccountId?'selected':''}>${esc(h.name)} (${h.type})</option>`).join('')}</select>
+    </div></div>
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Date</th><th>Narration</th><th>Debit</th><th>Credit</th><th>Balance</th></tr></thead>
+      <tbody>${rows.map(j=>`<tr><td>${fmtDate(j.date)}</td><td>${esc(j.narration||'-')}</td>
+        <td class="mono">${j.drCr==='debit'?inr(j.amount):'-'}</td><td class="mono">${j.drCr==='credit'?inr(j.amount):'-'}</td>
+        <td class="mono" style="font-weight:700">${inr(Math.abs(j.running))} ${j.running>=0?'Dr':'Cr'}</td></tr>`).join('') || `<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No entries for this account yet</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function renderTrialBalance(){
+  const heads = accountHeadsFor();
+  const entries = journalEntriesFor();
+  let totalDr = 0, totalCr = 0;
+  const rows = heads.map(h=>{
+    const dr = entries.filter(j=>j.accountId===h.id && j.drCr==='debit').reduce((s,j)=>s+j.amount,0);
+    const cr = entries.filter(j=>j.accountId===h.id && j.drCr==='credit').reduce((s,j)=>s+j.amount,0);
+    totalDr += dr; totalCr += cr;
+    return { name:h.name, type:h.type, dr, cr };
+  }).filter(r=>r.dr||r.cr);
+  return `
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Account</th><th>Type</th><th>Total Debit</th><th>Total Credit</th></tr></thead>
+      <tbody>${rows.map(r=>`<tr><td>${esc(r.name)}</td><td style="text-transform:capitalize">${r.type}</td><td class="mono">${r.dr?inr(r.dr):'-'}</td><td class="mono">${r.cr?inr(r.cr):'-'}</td></tr>`).join('') || `<tr><td colspan="4"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No journal entries posted yet</div></td></tr>`}</tbody>
+      ${rows.length?`<tfoot><tr style="font-weight:800;border-top:2px solid var(--pp-stone-300)"><td colspan="2">TOTAL</td><td class="mono">${inr(totalDr)}</td><td class="mono">${inr(totalCr)}</td></tr></tfoot>`:''}
+    </table></div>
+    ${rows.length && totalDr!==totalCr ? `<div class="empty-state" style="color:var(--pp-red)"><i class="fa-solid fa-triangle-exclamation"></i>Debit and Credit totals do not match — review journal entries</div>` : ''}
+  `;
+}
+function renderProfitLoss(){
+  const heads = accountHeadsFor();
+  const entries = journalEntriesFor();
+  const netFor = (h)=>{
+    const dr = entries.filter(j=>j.accountId===h.id && j.drCr==='debit').reduce((s,j)=>s+j.amount,0);
+    const cr = entries.filter(j=>j.accountId===h.id && j.drCr==='credit').reduce((s,j)=>s+j.amount,0);
+    return h.type==='income' ? (cr-dr) : (dr-cr);
+  };
+  const incomeRows = heads.filter(h=>h.type==='income').map(h=>({name:h.name, amount:netFor(h)})).filter(r=>r.amount);
+  const expenseRows = heads.filter(h=>h.type==='expense').map(h=>({name:h.name, amount:netFor(h)})).filter(r=>r.amount);
+  const totalIncome = incomeRows.reduce((s,r)=>s+r.amount,0);
+  const totalExpense = expenseRows.reduce((s,r)=>s+r.amount,0);
+  const netProfit = totalIncome-totalExpense;
+  return `
+    <div class="kpi-row">
+      <div class="kpi-card green"><div class="lbl">Total Income</div><div class="val">${inr(totalIncome)}</div></div>
+      <div class="kpi-card red"><div class="lbl">Total Expense</div><div class="val">${inr(totalExpense)}</div></div>
+      <div class="kpi-card ${netProfit>=0?'blue':'amber'}"><div class="lbl">${netProfit>=0?'Net Profit':'Net Loss'}</div><div class="val">${inr(Math.abs(netProfit))}</div></div>
+    </div>
+    <div class="card-pp">
+      <h6><i class="fa-solid fa-arrow-trend-up"></i> Income</h6>
+      <table class="pp-table"><tbody>${incomeRows.map(r=>`<tr><td>${esc(r.name)}</td><td class="mono text-end">${inr(r.amount)}</td></tr>`).join('') || `<tr><td><div class="empty-state"><i class="fa-solid fa-inbox"></i>No income entries yet</div></td></tr>`}</tbody></table>
+    </div>
+    <div class="card-pp">
+      <h6><i class="fa-solid fa-arrow-trend-down"></i> Expense</h6>
+      <table class="pp-table"><tbody>${expenseRows.map(r=>`<tr><td>${esc(r.name)}</td><td class="mono text-end">${inr(r.amount)}</td></tr>`).join('') || `<tr><td><div class="empty-state"><i class="fa-solid fa-inbox"></i>No expense entries yet</div></td></tr>`}</tbody></table>
+    </div>
+  `;
+}
+document.addEventListener('click', function(ev){
+  const acctTabBtn = ev.target.closest('[data-acct-tab]');
+  if(acctTabBtn){ STATE.acctTab = acctTabBtn.dataset.acctTab; renderMain(); return; }
+  const btnNewJE = ev.target.closest('#btnNewJournalEntry');
+  if(btnNewJE){ openModal('New Journal Entry', journalEntryForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitJEBtn">Post Entry</button>`); document.getElementById('submitJEBtn').onclick = submitJournalEntry; return; }
+});
+document.addEventListener('change', function(ev){
+  if(ev.target.id === 'ledgerAccountSelect'){ STATE.ledgerAccountId = ev.target.value; renderMain(); return; }
+});
+
+/* ==========================================================================
    HRMS: EMPLOYEES / GEO-ATTENDANCE / SHIFT & OT / SALARY SLIPS
    ========================================================================== */
 function renderEmployees(){
@@ -3516,6 +3762,7 @@ function renderMain(){
     plasticprod: renderPlasticProd,
     outsourcepo: renderOutsourcePO,
     rework: renderRework,
+    materialsupply: renderMaterialSupply,
     inventory: renderInventory,
     scrap: renderScrap,
     returns: renderReturns,
@@ -3526,6 +3773,7 @@ function renderMain(){
     payments: renderPayments,
     outstanding: renderOutstanding,
     reminders: renderReminders,
+    ledger: renderLedgerModule,
     employees: renderEmployees,
     attendance: renderAttendance,
     shifts: renderShifts,
@@ -5774,6 +6022,38 @@ function seedDB(){
     { id:'CMP3', companyId:'C3', name:'Hub Forging HB50', customerId:'CU-STF-1', drawingNo:'HB50-REV2', material:'Steel Round Bar 50mm', diameter:50.2, length:110.4, weight:2.9, tolerance:'±0.05mm', remarks:'' }
   ];
 
+  const materialSupplies = [
+    { id:'MS1', companyId:'C1', source:'Vendor', partyId:'V1', material:'Steel Round Bar 40mm', unit:'Kg', date:'2026-08-01', suppliedQty:3000, productQty:2850, finishedQty:2700, remarks:'Regular vendor-purchased stock conversion' },
+    { id:'MS2', companyId:'C1', source:'Customer', partyId:'CU-THT-1', material:'Steel Round Bar 40mm', unit:'Kg', date:'2026-08-20', suppliedQty:100, productQty:150, finishedQty:50, remarks:'Job-work: customer-supplied raw material' }
+  ];
+
+  function defaultAccountHeads(companyId, prefix){
+    return [
+      { id:prefix+'-1', companyId, name:'Cash', type:'asset' },
+      { id:prefix+'-2', companyId, name:'Bank', type:'asset' },
+      { id:prefix+'-3', companyId, name:'Tools', type:'expense' },
+      { id:prefix+'-4', companyId, name:'Raw Materials', type:'expense' },
+      { id:prefix+'-5', companyId, name:'Sales', type:'income' },
+      { id:prefix+'-6', companyId, name:'Purchases', type:'expense' },
+      { id:prefix+'-7', companyId, name:'Capital', type:'liability' }
+    ];
+  }
+  const accountHeads = [
+    ...defaultAccountHeads('C1','AH-C1'),
+    ...defaultAccountHeads('C2','AH-C2'),
+    ...defaultAccountHeads('C3','AH-C3')
+  ];
+  const journalEntries = [
+    { id:'JE1', companyId:'C1', date:'2026-08-01', accountId:'AH-C1-1', drCr:'debit', amount:500000, narration:'Opening cash balance' },
+    { id:'JE2', companyId:'C1', date:'2026-08-01', accountId:'AH-C1-7', drCr:'credit', amount:500000, narration:'Opening capital' },
+    { id:'JE3', companyId:'C1', date:'2026-08-05', accountId:'AH-C1-3', drCr:'debit', amount:15000, narration:'Carbide inserts purchased for CNC-01' },
+    { id:'JE4', companyId:'C1', date:'2026-08-05', accountId:'AH-C1-1', drCr:'credit', amount:15000, narration:'Cash paid for tool purchase' },
+    { id:'JE5', companyId:'C1', date:'2026-08-10', accountId:'AH-C1-6', drCr:'debit', amount:186000, narration:'Steel Round Bar 40mm consumed in production' },
+    { id:'JE6', companyId:'C1', date:'2026-08-10', accountId:'AH-C1-4', drCr:'credit', amount:186000, narration:'Raw material stock consumed' },
+    { id:'JE7', companyId:'C1', date:'2026-08-12', accountId:'AH-C1-1', drCr:'debit', amount:210000, narration:'Cash received against Flange Forging FL40 sale' },
+    { id:'JE8', companyId:'C1', date:'2026-08-12', accountId:'AH-C1-5', drCr:'credit', amount:210000, narration:'Sale of Flange Forging FL40 to Ashok Leyland' }
+  ];
+
   const saleOrders = [
     { id:'SO-THT-1001', companyId:'C1', customerId:'CU-THT-1', item:'Flange Forging FL40', hsn:'7326', drawingNo:'FL40-REV3', qty:500, rate:420, gstPct:18, advanceReceived:50000, orderDate:'2026-08-05', dueDate:'2026-08-30', priority:'high', paymentTerms:'Net 30', deliveryTerms:'Ex-works', instructions:'Palletized packing, 50 pcs per pallet', status:'in-progress' },
     { id:'SO-THT-1002', companyId:'C1', customerId:'CU-THT-2', item:'Shaft Forging SH60', hsn:'7326', drawingNo:'SH60-REV1', qty:200, rate:680, gstPct:18, advanceReceived:0, orderDate:'2026-08-10', dueDate:'2026-09-02', priority:'medium', paymentTerms:'Net 45', deliveryTerms:'FOR destination', instructions:'', status:'in-progress' },
@@ -6162,7 +6442,7 @@ function seedDB(){
   ];
 
   return {
-    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes, components, reminders: [],
+    companies, users, customers, vendors, machines, rawMaterials, finishedInventory, tools, processTypes, components, reminders: [], materialSupplies, accountHeads, journalEntries,
     saleOrders, purchaseOrders, STAGES, jobCards, plasticBatches, outsourcePOs,
     returns, debitNotes, scrapEntries, reworkEntries, assetCategories, assets,
     invoices, deliveryChallans, paymentReceipts, ewayBills,
@@ -6267,6 +6547,18 @@ function migrateDB(db){
 
   db.components = db.components || [];
   db.reminders = db.reminders || [];
+  db.materialSupplies = db.materialSupplies || [];
+
+  if(!db.accountHeads){
+    db.accountHeads = [];
+    (db.companies||[]).forEach(c=>{
+      ['Cash','Bank','Tools','Raw Materials','Sales','Purchases','Capital'].forEach((name,i)=>{
+        const types = ['asset','asset','expense','expense','income','expense','liability'];
+        db.accountHeads.push({ id:uid('AH'), companyId:c.id, name, type:types[i] });
+      });
+    });
+  }
+  db.journalEntries = db.journalEntries || [];
 
   if(!db.tools){
     db.tools = [];

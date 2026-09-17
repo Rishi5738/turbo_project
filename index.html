@@ -6415,7 +6415,27 @@ function seedDB(){
     { id:'EMP014', companyId:'C2', name:'Vasanth Kumar', dept:'Dispatch', designation:'Dispatch & Logistics', shiftId:'SH5', phone:'9843101023', doj:'2023-03-11', salary:18500, status:'active', geoLock:true, bankName:'Indian Bank', bankBranch:'Coimbatore', bankAccountNo:'15915915915', bankIfsc:'IDIB000D444', bankAccountHolder:'Vasanth Kumar', attachments:[] }
   ];
 
+  function generateHistoricalAttendance(){
+    const rows = [];
+    const allEmps = employees;
+    for(let day=1; day<=29; day++){
+      const dateStr = '2026-08-'+String(day).padStart(2,'0');
+      const isWeeklyOff = (day % 7)===0;
+      allEmps.forEach((e,idx)=>{
+        if(isWeeklyOff){ return; }
+        const absent = ((day+idx) % 11)===0;
+        if(absent){
+          rows.push({ id:uid('ATT'), empId:e.id, companyId:e.companyId, date:dateStr, inTime:null, outTime:null, hoursWorked:0, otHours:0, status:'absent', geoLat:null, geoLng:null, geoVerified:false });
+        } else {
+          const otHours = ((day+idx)%5===0) ? 1.5 : 0;
+          rows.push({ id:uid('ATT'), empId:e.id, companyId:e.companyId, date:dateStr, inTime:'08:0'+(idx%10), outTime:'20:0'+(idx%10), hoursWorked:12+otHours, otHours, status:'present', geoLat:11.02, geoLng:76.96, geoVerified:true });
+        }
+      });
+    }
+    return rows;
+  }
   const attendance = [
+    ...generateHistoricalAttendance(),
     { id:uid('ATT'), empId:'EMP001', companyId:'C1', date:DEMO_TODAY, inTime:'08:02', outTime:'20:10', hoursWorked:12.13, otHours:0.13, status:'present', geoLat:11.0168, geoLng:76.9558, geoVerified:true },
     { id:uid('ATT'), empId:'EMP002', companyId:'C1', date:DEMO_TODAY, inTime:'07:58', outTime:'20:35', hoursWorked:12.6, otHours:0.6, status:'present', geoLat:11.0169, geoLng:76.9559, geoVerified:true },
     { id:uid('ATT'), empId:'EMP003', companyId:'C1', date:DEMO_TODAY, inTime:'08:15', outTime:null, hoursWorked:0, otHours:0, status:'present', geoLat:11.0167, geoLng:76.9557, geoVerified:true },
@@ -6446,21 +6466,41 @@ function seedDB(){
     saleOrders, purchaseOrders, STAGES, jobCards, plasticBatches, outsourcePOs,
     returns, debitNotes, scrapEntries, reworkEntries, assetCategories, assets,
     invoices, deliveryChallans, paymentReceipts, ewayBills,
-    departments, shiftPatterns, employees, attendance, salarySlips,
+    departments, shiftPatterns, employees, attendance, salarySlips, advances: [],
     counters:{ so:1006, po:503, jc:2004, jcSTF:3004, inv:3003, dc:2003, pr:3, dn:2, rtn:2, opo:3 }
   };
 }
 
 /* Use DEMO_TODAY consistently instead of the old hardcoded date string */
 function renderAttendance(){
+  STATE.attTab = STATE.attTab || 'daily';
+  return `
+    <div class="page-head">
+      <div><h3>Attendance</h3><div class="desc">${esc(currentCompany().name)} &middot; Web-based Geo-location Clock In/Out (no mobile app)</div></div>
+      ${STATE.attTab==='daily'?`<div class="page-head-right"><button class="btn btn-pp" id="btnClockIn"><i class="fa-solid fa-location-dot me-1"></i>Simulate Web Clock-In</button></div>`:''}
+      ${STATE.attTab==='advances'?`<div class="page-head-right"><button class="btn btn-pp" id="btnNewAdvance"><i class="fa-solid fa-plus me-1"></i>Add Advance</button></div>`:''}
+    </div>
+    <div class="tab-pp">
+      <div class="t ${STATE.attTab==='daily'?'active':''}" data-att-tab="daily">Daily</div>
+      <div class="t ${STATE.attTab==='monthly'?'active':''}" data-att-tab="monthly">Monthly Attendance</div>
+      <div class="t ${STATE.attTab==='yearly'?'active':''}" data-att-tab="yearly">Yearly Attendance</div>
+      <div class="t ${STATE.attTab==='summary'?'active':''}" data-att-tab="summary">Attendance Summary</div>
+      <div class="t ${STATE.attTab==='advances'?'active':''}" data-att-tab="advances">Advances</div>
+    </div>
+    ${
+      STATE.attTab==='daily' ? renderAttendanceDaily() :
+      STATE.attTab==='monthly' ? renderAttendanceMonthly() :
+      STATE.attTab==='yearly' ? renderAttendanceYearly() :
+      STATE.attTab==='summary' ? renderAttendanceSummary() :
+      renderAdvances()
+    }
+  `;
+}
+function renderAttendanceDaily(){
   const list = companyScoped(DB.attendance).filter(a=>a.date===DEMO_TODAY);
   const emps = companyScoped(DB.employees);
   const present = list.filter(a=>a.status==='present').length;
   return `
-    <div class="page-head">
-      <div><h3>Attendance</h3><div class="desc">${esc(currentCompany().name)} &middot; Web-based Geo-location Clock In/Out (no mobile app)</div></div>
-      <div class="page-head-right"><button class="btn btn-pp" id="btnClockIn"><i class="fa-solid fa-location-dot me-1"></i>Simulate Web Clock-In</button></div>
-    </div>
     <div class="kpi-row">
       <div class="kpi-card green"><div class="lbl">Present Today</div><div class="val">${present}</div><div class="sub">of ${emps.length} employees</div></div>
       <div class="kpi-card red"><div class="lbl">Absent Today</div><div class="val">${list.filter(a=>a.status==='absent').length}</div></div>
@@ -6482,6 +6522,155 @@ function renderAttendance(){
     </div>
   `;
 }
+function attendanceMonthOptions(){
+  const months = Array.from(new Set(companyScoped(DB.attendance).map(a=>a.date.slice(0,7)))).sort();
+  return months.length ? months : [DEMO_TODAY.slice(0,7)];
+}
+function renderAttendanceMonthly(){
+  const months = attendanceMonthOptions();
+  STATE.attMonth = STATE.attMonth && months.includes(STATE.attMonth) ? STATE.attMonth : months[months.length-1];
+  const emps = companyScoped(DB.employees);
+  const recs = companyScoped(DB.attendance).filter(a=>a.date.slice(0,7)===STATE.attMonth);
+  return `
+    <div class="row g-3 mb-2"><div class="col-4"><label class="form-label">MONTH</label>
+      <select class="form-select" id="attMonthSelect">${months.map(m=>`<option value="${m}" ${m===STATE.attMonth?'selected':''}>${m}</option>`).join('')}</select>
+    </div></div>
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Employee</th><th>Present Days</th><th>Absent Days</th><th>Total Hours</th><th>OT Hours</th><th>Attendance %</th></tr></thead>
+      <tbody>${emps.map(e=>{
+        const er = recs.filter(a=>a.empId===e.id);
+        if(!er.length) return '';
+        const presentDays = er.filter(a=>a.status==='present').length;
+        const absentDays = er.filter(a=>a.status==='absent').length;
+        const totalHours = er.reduce((s,a)=>s+(a.hoursWorked||0),0);
+        const otHours = er.reduce((s,a)=>s+(a.otHours||0),0);
+        const pct = er.length ? Math.round(presentDays/er.length*100) : 0;
+        return `<tr><td>${esc(e.name)}</td><td class="mono">${presentDays}</td><td class="mono">${absentDays}</td><td class="mono">${totalHours.toFixed(1)}</td><td class="mono">${otHours.toFixed(1)}</td>
+          <td><span class="badge-pp ${pct>=90?'badge-green':pct>=75?'badge-amber':'badge-red'}">${pct}%</span></td></tr>`;
+      }).join('') || `<tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No attendance records for this month</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function attendanceYearOptions(){
+  const years = Array.from(new Set(companyScoped(DB.attendance).map(a=>a.date.slice(0,4)))).sort();
+  return years.length ? years : [DEMO_TODAY.slice(0,4)];
+}
+function renderAttendanceYearly(){
+  const years = attendanceYearOptions();
+  STATE.attYear = STATE.attYear && years.includes(STATE.attYear) ? STATE.attYear : years[years.length-1];
+  const emps = companyScoped(DB.employees);
+  const recs = companyScoped(DB.attendance).filter(a=>a.date.slice(0,4)===STATE.attYear);
+  return `
+    <div class="row g-3 mb-2"><div class="col-4"><label class="form-label">YEAR</label>
+      <select class="form-select" id="attYearSelect">${years.map(y=>`<option value="${y}" ${y===STATE.attYear?'selected':''}>${y}</option>`).join('')}</select>
+    </div></div>
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Employee</th><th>Present Days</th><th>Absent Days</th><th>Total Hours</th><th>OT Hours</th><th>Attendance %</th></tr></thead>
+      <tbody>${emps.map(e=>{
+        const er = recs.filter(a=>a.empId===e.id);
+        if(!er.length) return '';
+        const presentDays = er.filter(a=>a.status==='present').length;
+        const absentDays = er.filter(a=>a.status==='absent').length;
+        const totalHours = er.reduce((s,a)=>s+(a.hoursWorked||0),0);
+        const otHours = er.reduce((s,a)=>s+(a.otHours||0),0);
+        const pct = er.length ? Math.round(presentDays/er.length*100) : 0;
+        return `<tr><td>${esc(e.name)}</td><td class="mono">${presentDays}</td><td class="mono">${absentDays}</td><td class="mono">${totalHours.toFixed(1)}</td><td class="mono">${otHours.toFixed(1)}</td>
+          <td><span class="badge-pp ${pct>=90?'badge-green':pct>=75?'badge-amber':'badge-red'}">${pct}%</span></td></tr>`;
+      }).join('') || `<tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No attendance records for this year</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function renderAttendanceSummary(){
+  const emps = companyScoped(DB.employees);
+  const recs = companyScoped(DB.attendance);
+  const totalPresent = recs.filter(a=>a.status==='present').length;
+  const totalAbsent = recs.filter(a=>a.status==='absent').length;
+  const overallPct = (totalPresent+totalAbsent) ? Math.round(totalPresent/(totalPresent+totalAbsent)*100) : 0;
+  const perEmp = emps.map(e=>{
+    const er = recs.filter(a=>a.empId===e.id);
+    const absentDays = er.filter(a=>a.status==='absent').length;
+    return { name:e.name, absentDays, total:er.length };
+  }).filter(r=>r.total>0).sort((a,b)=>b.absentDays-a.absentDays);
+  return `
+    <div class="kpi-row">
+      <div class="kpi-card blue"><div class="lbl">Overall Attendance %</div><div class="val">${overallPct}%</div><div class="sub">all recorded days</div></div>
+      <div class="kpi-card green"><div class="lbl">Total Present Days</div><div class="val">${totalPresent}</div></div>
+      <div class="kpi-card red"><div class="lbl">Total Absent Days</div><div class="val">${totalAbsent}</div></div>
+      <div class="kpi-card amber"><div class="lbl">Total OT Hours</div><div class="val">${recs.reduce((s,a)=>s+(a.otHours||0),0).toFixed(1)}</div></div>
+    </div>
+    <div class="card-pp">
+      <h6><i class="fa-solid fa-ranking-star"></i> Most Absences (Top 5)</h6>
+      <table class="pp-table"><thead><tr><th>Employee</th><th>Absent Days</th><th>Total Days Recorded</th></tr></thead>
+      <tbody>${perEmp.slice(0,5).map(r=>`<tr><td>${esc(r.name)}</td><td class="mono" style="color:var(--pp-red);font-weight:700">${r.absentDays}</td><td class="mono">${r.total}</td></tr>`).join('') || `<tr><td colspan="3"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No attendance records yet</div></td></tr>`}</tbody></table>
+    </div>
+  `;
+}
+function renderAdvances(){
+  const list = companyScoped(DB.advances||[]).sort((a,b)=>b.date.localeCompare(a.date));
+  return `
+    <div class="card-pp"><table class="pp-table">
+      <thead><tr><th>Employee</th><th>Date</th><th>Amount</th><th>Reason</th><th>Repaid</th><th>Balance</th><th>Status</th><th></th></tr></thead>
+      <tbody>${list.map(a=>{
+        const e = getEmp(a.empId);
+        const balance = a.amount - (a.repaidAmount||0);
+        return `<tr><td>${esc(e?e.name:'-')}</td><td>${fmtDate(a.date)}</td><td class="mono">${inr(a.amount)}</td><td>${esc(a.reason||'-')}</td>
+          <td class="mono">${inr(a.repaidAmount||0)}</td><td class="mono" style="font-weight:700">${inr(balance)}</td>
+          <td><span class="badge-pp ${a.status==='repaid'?'badge-green':a.status==='partial'?'badge-amber':'badge-red'}">${a.status.toUpperCase()}</span></td>
+          <td>${a.status!=='repaid'?`<span class="icon-btn" data-repay-advance="${a.id}" title="Record Repayment"><i class="fa-solid fa-hand-holding-dollar"></i></span>`:''}</td></tr>`;
+      }).join('') || `<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No salary advances recorded</div></td></tr>`}</tbody>
+    </table></div>
+  `;
+}
+function advanceForm(){
+  const emps = companyScoped(DB.employees);
+  return `
+    <div class="row g-3">
+      <div class="col-12"><label class="form-label">EMPLOYEE *</label><select class="form-select" id="advEmp">${emps.map(e=>`<option value="${e.id}">${esc(e.name)}</option>`).join('')}</select></div>
+      <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" id="advDate" value="${todayISO()}"></div>
+      <div class="col-6"><label class="form-label">AMOUNT (₹) *</label><input type="number" class="form-control" id="advAmount" value="5000"></div>
+      <div class="col-12"><label class="form-label">REASON</label><input class="form-control" id="advReason" placeholder="e.g. Medical emergency"></div>
+    </div>
+  `;
+}
+function submitAdvance(){
+  const c = currentCompany();
+  DB.advances = DB.advances||[];
+  const empId = document.getElementById('advEmp').value;
+  const amount = Number(document.getElementById('advAmount').value)||0;
+  if(!empId || amount<=0){ toast('Employee and a valid amount are required'); return; }
+  DB.advances.push({ id:uid('ADV'), companyId:c.id, empId, date:document.getElementById('advDate').value||todayISO(), amount, reason:document.getElementById('advReason').value, status:'pending', repaidAmount:0 });
+  saveDB(); closeModal(); STATE.view='attendance'; renderShell();
+  toast('Salary advance recorded');
+}
+function repayAdvanceForm(advId){
+  const a = (DB.advances||[]).find(x=>x.id===advId);
+  const balance = a.amount-(a.repaidAmount||0);
+  return `<div class="row g-3"><input type="hidden" id="rpAdvId" value="${a.id}">
+    <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)">Outstanding balance: <b>${inr(balance)}</b></div>
+    <div class="col-12"><label class="form-label">REPAYMENT AMOUNT (₹)</label><input type="number" class="form-control" id="rpAmount" value="${balance}"></div>
+  </div>`;
+}
+function submitRepayAdvance(){
+  const advId = document.getElementById('rpAdvId').value;
+  const a = (DB.advances||[]).find(x=>x.id===advId);
+  const amt = Number(document.getElementById('rpAmount').value)||0;
+  a.repaidAmount = (a.repaidAmount||0) + amt;
+  a.status = a.repaidAmount>=a.amount ? 'repaid' : 'partial';
+  saveDB(); closeModal(); renderShell();
+  toast('Repayment recorded');
+}
+document.addEventListener('click', function(ev){
+  const attTabBtn = ev.target.closest('[data-att-tab]');
+  if(attTabBtn){ STATE.attTab = attTabBtn.dataset.attTab; renderMain(); return; }
+  const btnNewAdvance = ev.target.closest('#btnNewAdvance');
+  if(btnNewAdvance){ openModal('Add Salary Advance', advanceForm(), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitAdvanceBtn">Save</button>`); document.getElementById('submitAdvanceBtn').onclick = submitAdvance; return; }
+  const repayBtn = ev.target.closest('[data-repay-advance]');
+  if(repayBtn){ const advId=repayBtn.dataset.repayAdvance; openModal('Record Repayment', repayAdvanceForm(advId), `<button class="btn-soft" data-bs-dismiss="modal">Cancel</button><button class="btn btn-pp" id="submitRepayBtn">Save</button>`); document.getElementById('submitRepayBtn').onclick = submitRepayAdvance; return; }
+});
+document.addEventListener('change', function(ev){
+  if(ev.target.id==='attMonthSelect'){ STATE.attMonth = ev.target.value; renderMain(); return; }
+  if(ev.target.id==='attYearSelect'){ STATE.attYear = ev.target.value; renderMain(); return; }
+});
 function simulateClockIn(){
   const c = currentCompany();
   const emps = companyScoped(DB.employees).filter(e=>!DB.attendance.find(a=>a.empId===e.id && a.date===DEMO_TODAY));
@@ -6559,6 +6748,7 @@ function migrateDB(db){
     });
   }
   db.journalEntries = db.journalEntries || [];
+  db.advances = db.advances || [];
 
   if(!db.tools){
     db.tools = [];
@@ -6627,7 +6817,7 @@ function loadDB(){
       }
     }catch(e){}
   }
-  DB = applyRealCompanyDetails(seedDB());
+  DB = migrateDB(applyRealCompanyDetails(seedDB()));
   DB._seedVersion = SEED_VERSION_2;
   saveDB();
 }

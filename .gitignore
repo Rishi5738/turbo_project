@@ -1,0 +1,23 @@
+.claude/
+.DS_Store
+Thumbs.db
+*.log
+/vendor/
+composer.phar
+
+# Local secrets / environment
+config/config.php
+config/db.php
+biometric_service/.env
+biometric_service/__pycache__/
+
+# Local DB dumps & backups
+database/turbo.sql
+database/backups/
+
+# Scratch / test output
+scratch/
+test_out.pdf
+test_out_p1.png
+inv_tht_3001.pdf
+inv_tht_3001_p1.png

@@ -16,12 +16,12 @@
 <script src="<?= h(asset('js/confirm-modal.js')) ?>?v=<?= filemtime(APP_ROOT . '/assets/js/confirm-modal.js') ?>"></script>
 <!-- Shared confirmation popup (used by action_menu() 'post' items with a 'confirm' message, e.g. Delete) -->
 <div id="ppConfirmModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px)">
-  <div class="card-pp" style="max-width:440px;width:92%;margin:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border-radius:12px;padding:24px;background:#fff;border:1px solid var(--pp-stone-200);animation:ppModalPopIn .18s ease-out">
-    <div class="d-flex align-items-center justify-content-between mb-3 pb-2" style="border-bottom:1px solid var(--pp-stone-200)">
-      <h5 id="ppConfirmTitle" style="margin:0;font-size:16.5px;font-weight:700;color:var(--pp-stone-900)"><i class="fa-solid fa-triangle-exclamation text-danger me-2"></i>Confirm</h5>
-      <button type="button" id="ppConfirmClose" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--pp-stone-400);line-height:1">&times;</button>
+  <div class="card-pp" style="max-width:440px;width:92%;margin:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border-radius:12px;padding:24px;background:#FFFFFF;border:1px solid #E5E5E4;animation:ppModalPopIn .18s ease-out">
+    <div class="d-flex align-items-center justify-content-between mb-3 pb-2" style="border-bottom:1px solid #E5E5E4">
+      <h5 id="ppConfirmTitle" style="margin:0;font-size:16.5px;font-weight:700;color:#1C1917"><i class="fa-solid fa-triangle-exclamation text-danger me-2"></i>Confirm</h5>
+      <button type="button" id="ppConfirmClose" style="background:none;border:none;font-size:20px;cursor:pointer;color:#78716C;line-height:1">&times;</button>
     </div>
-    <p id="ppConfirmMessage" style="font-size:14px;color:var(--pp-stone-700);margin-bottom:20px;white-space:pre-line"></p>
+    <p id="ppConfirmMessage" style="font-size:14px;color:#57534E;margin-bottom:20px;white-space:pre-line"></p>
     <div class="d-flex justify-content-end gap-2">
       <button type="button" id="ppConfirmCancel" class="btn btn-soft">Cancel</button>
       <button type="button" id="ppConfirmOk" class="btn btn-danger" style="background:#dc2626;border-color:#dc2626;color:#fff"><i class="fa-solid fa-trash me-1"></i>Delete</button>
@@ -52,31 +52,6 @@ document.addEventListener('toggle', function (e) {
       var menu = e.target.querySelector('.dropdown-menu');
       if (menu) {
         var rect = e.target.getBoundingClientRect();
-        var menuHeight = (menu.offsetHeight && menu.offsetHeight > 40) ? menu.offsetHeight : 130;
-        var spaceBelow = window.innerHeight - rect.bottom;
-        var spaceAbove = rect.top;
-
-        var container = e.target.closest('.card-pp, .card-flush, .table-responsive, table');
-        var containerSpaceBelow = 9999;
-        if (container) {
-          var cRect = container.getBoundingClientRect();
-          containerSpaceBelow = cRect.bottom - rect.bottom;
-        }
-
-        var isBottomRow = false;
-        if (tr && tr.parentElement) {
-          var next = tr.nextElementSibling;
-          if (!next || (!next.nextElementSibling && tr.previousElementSibling)) {
-            isBottomRow = true;
-          }
-        }
-
-        var shouldDropup = (containerSpaceBelow < menuHeight + 15 || spaceBelow < menuHeight + 20 || isBottomRow) && (spaceAbove > 100);
-        if (shouldDropup) {
-          e.target.classList.add('dropup');
-        } else {
-          e.target.classList.remove('dropup');
-        }
 
         // Render the menu as a viewport-fixed overlay instead of letting CSS position it relative to
         // the <summary> - a relatively/absolutely positioned menu gets clipped by any scrollable
@@ -84,14 +59,30 @@ document.addEventListener('toggle', function (e) {
         // ancestor's overflow to visible while a menu is open) made a horizontally-scrolled table
         // visibly snap back to its unscrolled position the instant the menu opened. Fixed positioning
         // is never clipped and never touches the table's own scroll state, so nothing shifts.
-        var top = shouldDropup ? (rect.top - menuHeight - 4) : (rect.bottom + 4);
-        var right = window.innerWidth - rect.right;
+        //
+        // Position below the trigger first, then MEASURE where it actually landed and correct from
+        // that - rather than estimating available space up front from heuristics (which container
+        // ancestor is "the" scroll container, whether this is the last row, an assumed menu height
+        // before it's even been placed, etc). Those heuristics disagreed with reality on pages whose
+        // table markup didn't match the page they were written against, pinning the menu up near the
+        // top of the viewport on a short list where there was plenty of room below the clicked row.
+        // Measuring the real rect after placement is correct regardless of table structure.
+        e.target.classList.remove('dropup');
         menu.style.setProperty('position', 'fixed', 'important');
-        menu.style.setProperty('top', top + 'px', 'important');
+        menu.style.setProperty('top', (rect.bottom + 4) + 'px', 'important');
         menu.style.setProperty('left', 'auto', 'important');
-        menu.style.setProperty('right', right + 'px', 'important');
+        menu.style.setProperty('right', (window.innerWidth - rect.right) + 'px', 'important');
         menu.style.setProperty('bottom', 'auto', 'important');
         menu.style.setProperty('margin', '0', 'important');
+
+        var menuRect = menu.getBoundingClientRect();
+        if (menuRect.bottom > window.innerHeight - 8) {
+          // Doesn't fit below - flip above the trigger instead.
+          var top = rect.top - menuRect.height - 4;
+          if (top < 8) top = 8; // still taller than the viewport itself - pin to the top edge
+          e.target.classList.add('dropup');
+          menu.style.setProperty('top', top + 'px', 'important');
+        }
       }
     } else {
       e.target.classList.remove('dropup');

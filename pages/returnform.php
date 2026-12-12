@@ -8,6 +8,8 @@ $id = purchasing_id('returnEditId');
 $r = $id !== '' ? purchasing_require('returns', $id, 'returns', 'Return') : null;
 $pos = db_scoped('purchaseOrders');
 $materials = purchasing_raw_materials($co['id']);
+$materialUnitsForReturn = [];
+foreach ($materials as $mu) $materialUnitsForReturn[(string)$mu['id']] = $mu['unit'] ?? 'Kg';
 // Per-PO, per-line-item data: a multi-item PO can have several different materials, each with its
 // own item name, received (Recv) quantity and rate - every map below is keyed [poId][materialId] (or
 // a parallel per-PO list of lines), never a single PO-wide blended value, so each item can be shown
@@ -31,7 +33,7 @@ foreach ($pos as $p) {
         if (!in_array($materialId, $ids, true)) $ids[] = $materialId;
         $recv = purchasing_po_line_unstocked_qty($p, $materialId);
         $rate = (float)($line['rate'] ?? 0);
-        $lines[] = ['materialId' => $materialId, 'item' => (string)($line['item'] ?? ''), 'recv' => $recv, 'rate' => $rate];
+        $lines[] = ['materialId' => $materialId, 'item' => (string)($line['item'] ?? ''), 'recv' => $recv, 'rate' => $rate, 'unit' => $materialUnitsForReturn[$materialId] ?? 'Kg'];
     }
     $poMaterialMap[$p['id']] = $ids;
     $poLinesMap[$p['id']] = $lines;
@@ -84,7 +86,7 @@ layout_start('returns');
           </select>
           <div style="font-size:11.5px;color:var(--pp-stone-400);margin-top:4px">Pick a specific Goods Receipt Note to restrict and trace this return to that exact receipt, instead of the item's blended Recv total.</div>
         </div>
-        <div class="col-6"><label class="form-label">QTY RETURNED (Kg) *</label><input type="number" step="any" min="1" class="form-control" name="rtnQty" id="rtnQty" value="<?= h($form['qty']) ?>" placeholder="e.g. 20">
+        <div class="col-6"><label class="form-label">QTY RETURNED (<span id="rtnQtyUnit">Kg</span>) *</label><input type="number" step="any" min="1" class="form-control" name="rtnQty" id="rtnQty" value="<?= h($form['qty']) ?>" placeholder="e.g. 20">
           <div style="font-size:11.5px;color:var(--pp-stone-400);margin-top:4px" id="rtnQtyHint"></div>
         </div>
         <div class="col-6"><label class="form-label">DEBIT AMOUNT (₹) *</label><input type="number" step="any" min="0" class="form-control" name="rtnAmount" value="<?= h($form['amount']) ?>" placeholder="e.g. 2000"></div>
@@ -140,6 +142,8 @@ layout_start('returns');
         }).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); });
       }
 
+      var materialUnitsJs = <?= json_encode($materialUnitsForReturn) ?>;
+
       <?php if ($r): ?>
       // ---- Edit mode: single record, Raw Material is a normal interactive dropdown ----
       var editOriginalPoId = <?= json_encode($r['poId'] ?? '') ?>;
@@ -160,6 +164,11 @@ layout_start('returns');
         return null;
       }
 
+      function currentMaterialUnit() {
+        var opt = materialSelect.options[materialSelect.selectedIndex];
+        return (opt && opt.dataset.unit) || 'Kg';
+      }
+
       // Repopulates the GRN dropdown for the current PO+material, preserving the original return's
       // own GRN selection (plus its own qty added back) so editing never looks like it lost availability.
       function syncGrnOptions() {
@@ -169,7 +178,7 @@ layout_start('returns');
         grns.forEach(function (g) {
           var remaining = parseFloat(g.remaining) || 0;
           if (sameAsOriginal && g.id === editOriginalGrnId) remaining += editOriginalQty;
-          html += '<option value="' + escapeHtml(g.id) + '">' + escapeHtml(g.id) + ' &mdash; ' + remaining + ' Kg available</option>';
+          html += '<option value="' + escapeHtml(g.id) + '">' + escapeHtml(g.id) + ' &mdash; ' + remaining + ' ' + currentMaterialUnit() + ' available</option>';
         });
         grnSelect.innerHTML = html;
         if (sameAsOriginal && editOriginalGrnId) grnSelect.value = editOriginalGrnId;
@@ -191,8 +200,10 @@ layout_start('returns');
 
       function syncMaterialDisplay() {
         var allowed = currentRecvQty();
+        var unit = currentMaterialUnit();
         qtyInput.max = allowed > 0 ? allowed : 0;
-        qtyHint.textContent = allowed > 0 ? ('Allowed: 1 to ' + allowed + ' Kg (received quantity for this item)') : 'No received quantity available to return for this item on this purchase order';
+        document.getElementById('rtnQtyUnit').textContent = unit;
+        qtyHint.textContent = allowed > 0 ? ('Allowed: 1 to ' + allowed + ' ' + unit + ' (received quantity for this item)') : 'No received quantity available to return for this item on this purchase order';
       }
 
       function filterMaterialsForPO(forceSelect) {
@@ -236,11 +247,11 @@ layout_start('returns');
           return;
         }
         if (!isFinite(qtyVal) || qtyVal < 1) {
-          showError('Returned quantity must be at least 1 Kg.');
+          showError('Returned quantity must be at least 1 ' + currentMaterialUnit() + '.');
           return;
         }
         if (qtyVal > recvQty) {
-          showError('Returned quantity cannot exceed the received quantity for this item (' + recvQty + ' Kg).');
+          showError('Returned quantity cannot exceed the received quantity for this item (' + recvQty + ' ' + currentMaterialUnit() + ').');
           return;
         }
 
@@ -268,19 +279,20 @@ layout_start('returns');
 
       function cardHtml(l) {
         var recv = parseFloat(l.recv) || 0;
+        var unit = l.unit || 'Kg';
         var disabled = recv <= 0 ? ' disabled' : '';
         var hint = recv > 0
-          ? ('Allowed: 1 to ' + recv + ' Kg (received quantity for this item)')
+          ? ('Allowed: 1 to ' + recv + ' ' + unit + ' (received quantity for this item)')
           : 'No received quantity available to return for this item';
         var grns = poGrnsMap[poSelect.value] && poGrnsMap[poSelect.value][l.materialId] || [];
         var grnOptionsHtml = '<option value="">All receipts (blended Recv total)</option>' + grns.map(function (g) {
-          return '<option value="' + escapeHtml(g.id) + '">' + escapeHtml(g.id) + ' &mdash; ' + g.remaining + ' Kg available</option>';
+          return '<option value="' + escapeHtml(g.id) + '">' + escapeHtml(g.id) + ' &mdash; ' + g.remaining + ' ' + unit + ' available</option>';
         }).join('');
         return '<div class="col-md-6"><div class="card-pp" style="padding:16px;border:1px solid var(--pp-stone-200,#e2e8f0)" data-material="' + escapeHtml(l.materialId) + '" data-rate="' + (parseFloat(l.rate) || 0) + '" data-recv="' + recv + '">' +
           '<div style="font-weight:600;margin-bottom:2px">' + escapeHtml(l.item) + '</div>' +
-          '<div style="font-size:11.5px;color:var(--pp-stone-500);margin-bottom:12px">' + recv + ' Kg received</div>' +
+          '<div style="font-size:11.5px;color:var(--pp-stone-500);margin-bottom:12px">' + recv + ' ' + unit + ' received</div>' +
           (grns.length ? ('<label class="form-label">SELECT GRN (OPTIONAL)</label><select class="form-select rtn-line-grn mb-2">' + grnOptionsHtml + '</select>') : '') +
-          '<label class="form-label">QTY RETURNED (Kg) *</label>' +
+          '<label class="form-label">QTY RETURNED (' + unit + ') *</label>' +
           '<input type="number" step="any" min="0" max="' + recv + '" class="form-control rtn-line-qty" value="0"' + disabled + '>' +
           '<div style="font-size:11px;color:var(--pp-stone-400);margin-top:3px" class="rtn-line-hint">' + hint + '</div>' +
           '<label class="form-label mt-2">DEBIT AMOUNT (₹) *</label>' +
@@ -346,9 +358,10 @@ layout_start('returns');
           var grnIdVal = grnSelectEl ? grnSelectEl.value : '';
           var recv = parseFloat(card.querySelector('.rtn-line-qty').max) || (parseFloat(card.dataset.recv) || 0);
           var itemName = card.querySelector('div').textContent.trim();
-          if (qtyVal < 1) { showError(itemName + ': returned quantity must be at least 1 Kg.'); return; }
+          var cardUnit = materialUnitsJs[card.dataset.material] || 'Kg';
+          if (qtyVal < 1) { showError(itemName + ': returned quantity must be at least 1 ' + cardUnit + '.'); return; }
           if (recv <= 0) { showError(itemName + ': no received quantity available to return.'); return; }
-          if (qtyVal > recv) { showError(itemName + ': returned quantity cannot exceed the available quantity (' + recv + ' Kg).'); return; }
+          if (qtyVal > recv) { showError(itemName + ': returned quantity cannot exceed the available quantity (' + recv + ' ' + cardUnit + ').'); return; }
           var amtVal = parseFloat(card.querySelector('.rtn-line-amount').value);
           if (!isFinite(amtVal) || amtVal < 0) { showError(itemName + ': enter a valid debit amount.'); return; }
           var reasonVal = card.querySelector('.rtn-line-reason').value || '';

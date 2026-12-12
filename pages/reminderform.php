@@ -28,7 +28,7 @@ layout_start($returnView === 'outstanding' ? 'outstanding' : 'reminders');
         <input type="hidden" name="remFormAmount" value="<?= h($amount) ?>">
         <input type="hidden" name="remFormReturnView" value="<?= h($returnView) ?>">
         <div class="row g-3">
-          <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)"><?= $type === 'debtor' ? 'Customer' : 'Vendor' ?>: <b style="color:var(--pp-stone-800)"><?= h($party ? $party['name'] : '-') ?></b></div>
+          <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)"><?= $type === 'debtor' ? 'Customer' : 'Vendor' ?>: <b style="color:#1C1917"><?= h($party ? $party['name'] : '-') ?></b></div>
           <div class="col-6"><label class="form-label">REMINDER DATE</label><input type="date" class="form-control" name="remDate" value="<?= h($remDate) ?>"></div>
           <div class="col-6"><label class="form-label">AMOUNT (₹)</label><input type="number" class="form-control" name="remAmount" value="<?= h($remAmount) ?>" step="any"></div>
           <div class="col-12"><label class="form-label">NOTE</label><textarea class="form-control" name="remNote" rows="2" placeholder="e.g. Called and reminded, promised payment by 25th"><?= h($remNote) ?></textarea></div>

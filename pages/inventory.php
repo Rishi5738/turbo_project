@@ -15,18 +15,6 @@ $coll = ['raw' => 'rawMaterials', 'finished' => 'finishedInventory', 'tools' => 
 $detailPage = ['raw' => 'rawmaterialdetail', 'finished' => 'finisheditemdetail', 'tools' => 'tooldetail'][$tab];
 $formPage = ['raw' => 'materialform', 'finished' => 'finishedform', 'tools' => 'toolform'][$tab];
 
-if (is_post() && post('action') === 'delete_confirmed') {
-    csrf_verify();
-    $r = stock_own($coll, post('id'));
-    if (!$r) {
-        flash_error('Record not found.');
-    } else {
-        db_delete($coll, $r['id']);
-        flash_success('Deleted');
-    }
-    redirect($listUrl);
-}
-
 // ---- data ----
 $raw = db_scoped('rawMaterials');
 $fin = db_scoped('finishedInventory');
@@ -140,20 +128,6 @@ $addBtn = ['raw' => null, 'finished' => ['Add Finished Product', 'finishedform']
 
 layout_start('inventory');
 
-// ---- Search + Status filter ----
-$q = trim((string)get('q', ''));
-$status = (string)get('status', '');
-$stateFn = ['raw' => 'stock_raw_state', 'finished' => 'stock_fin_state', 'tools' => 'stock_tool_state'][$tab];
-
-$filtered = array_values(array_filter($current, function ($item) use ($q, $status, $stateFn) {
-    if ($status !== '' && $stateFn($item) !== $status) return false;
-    if ($q === '') return true;
-    $needle = mb_strtolower($q);
-    $hay = mb_strtolower(($item['name'] ?? '') . ' ' . ($item['id'] ?? ''));
-    return str_contains($hay, $needle);
-}));
-
-$p = paginate($filtered, 10);
 $statusOptions = ['' => 'All Status', 'low' => 'Low Stock', 'high' => 'High Stock', 'ok' => 'OK'];
 if ($tab === 'tools') $statusOptions = ['' => 'All Status', 'low' => 'Low Stock', 'high' => 'High Stock', 'life' => 'Life End', 'ok' => 'OK'];
 ?>
@@ -176,222 +150,271 @@ if ($tab === 'tools') $statusOptions = ['' => 'All Status', 'low' => 'Low Stock'
 <?php if ($source === 'po'): ?>
     <?= tabs_html(['raw' => 'Raw Material', 'finished' => 'Finished Goods', 'tools' => 'Tools'], 'tab', $tab) ?>
 
-    <?= filter_bar_html('Search by name or code…', [
-        ['param' => 'status', 'label' => 'Status', 'options' => $statusOptions],
-    ]) ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="invSearch" class="list-search-box" placeholder="Search by name or code…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:160px"><label>Status</label>
+        <select class="form-select form-select-sm" id="invStatusFilter">
+          <?php foreach ($statusOptions as $val => $label): ?>
+          <option value="<?= h($val) ?>"><?= h($label) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+    </div></div>
 
-    <div id="invTabContent">
-<?php if ($tab === 'raw'): ?>
-<div class="card-pp card-flush"><table class="pp-table">
-    <thead><tr>
-      <th style="width:45px">S.No</th>
-      <th style="min-width:180px">Material</th>
-      <th style="white-space:nowrap">Current Stock</th>
-      <th style="white-space:nowrap">Low Stock Level</th>
-      <th style="width:125px;text-align:center;white-space:nowrap">Status</th>
-      <th style="width:85px;text-align:right;white-space:nowrap">Actions</th>
-    </tr></thead>
-    <tbody>
-    <?php foreach ($p['rows'] as $i => $r):
-        $st = stock_raw_state($r);
-        $u = $r['unit'] ?? '';
-        $view = url('rawmaterialdetail', ['id' => $r['id']]);
-        $incoming = purchasing_material_incoming_qty($co['id'], $r['id']);
-    ?>
-      <tr data-href="<?= h($view) ?>"<?= $st === 'low' ? ' class="low-stock-row"' : '' ?>>
-        <td class="mono" style="color:var(--pp-stone-400)"><?= $p['start'] + $i + 1 ?></td>
-        <td><a href="<?= h($view) ?>" style="color:inherit;text-decoration:none"><?= h($r['name'] ?? '') ?></a></td>
-        <td><span class="mono"><?= h(stock_in($r['currentStock'] ?? 0)) ?> <?= h($u) ?></span>
-          <?php if ($incoming > 0): ?><div style="font-size:10.5px;color:var(--pp-blue);font-weight:600">+<?= h(stock_in($incoming)) ?> on order</div><?php endif; ?>
-        </td>
-        <td class="mono"><?= h(stock_in($r['reorderLevel'] ?? 0)) ?> <?= h($u) ?></td>
-        <td style="text-align:center;white-space:nowrap"><?= inv_state_badge($st) ?></td>
-        <td style="white-space:nowrap;text-align:right;width:85px">
-          <?php
-            // No "Edit" here on purpose: editing straight from Inventory/Stock let a raw currentStock
-            // number be overwritten with no audit trail. A wrong received quantity is corrected via
-            // GRN -> Purchase Orders - GRN -> Edit on the specific GRN row instead (purchasing_grn_edit()),
-            // which adjusts the stock balance by the exact delta and keeps the ledger in sync. Name/unit/
-            // reorder-level edits still happen in Material Master ("Manage in Material Master" above).
-          ?>
-          <?= action_menu([
-              ['label' => 'View', 'icon' => 'fa-eye', 'href' => $view],
-              ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => url('inventory', ['tab' => 'raw']), 'fields' => ['action' => 'delete_confirmed', 'id' => $r['id']], 'confirm' => 'Delete "' . ($r['name'] ?? '') . '"? This cannot be undone.', 'confirmTitle' => 'Delete Record?', 'confirmLabel' => 'Delete', 'danger' => true],
-          ]) ?>
-        </td>
-      </tr>
-    <?php endforeach; ?>
-    <?php if (!$p['rows']): ?>
-      <tr><td colspan="6"><?= empty_state($q !== '' || $status !== '' ? 'No raw materials match your search' : 'No raw materials tracked') ?></td></tr>
-    <?php endif; ?>
-    </tbody>
-  </table>
-  <?= $filtered ? pager_html($p) : '' ?>
-  </div>
-<?php elseif ($tab === 'finished'): ?>
-<div class="card-pp card-flush"><table class="pp-table">
-    <thead><tr>
-      <th style="width:45px">S.No</th>
-      <th style="min-width:180px">Product</th>
-      <th style="white-space:nowrap">Current Stock</th>
-      <th style="white-space:nowrap">Unit</th>
-      <th style="white-space:nowrap">Low Stock Level</th>
-      <th style="white-space:nowrap">High Stock Level</th>
-      <th style="width:125px;text-align:center;white-space:nowrap">Status</th>
-      <th style="width:85px;text-align:right;white-space:nowrap">Actions</th>
-    </tr></thead>
-    <tbody>
-    <?php foreach ($p['rows'] as $i => $f):
-        $st = stock_fin_state($f);
-        $view = url('finisheditemdetail', ['id' => $f['id']]);
-        $hasLow = isset($f['lowStockLevel']) && $f['lowStockLevel'] !== '';
-        $hasHigh = isset($f['highStockLevel']) && $f['highStockLevel'] !== '';
-    ?>
-      <tr data-href="<?= h($view) ?>"<?= $st === 'low' ? ' class="low-stock-row"' : '' ?>>
-        <td class="mono" style="color:var(--pp-stone-400)"><?= $p['start'] + $i + 1 ?></td>
-        <td><a href="<?= h($view) ?>" style="color:inherit;text-decoration:none"><?= h($f['name'] ?? '') ?></a></td>
-        <td class="mono"><?= h(stock_in($f['currentStock'] ?? 0)) ?></td><td><?= h($f['unit'] ?? '') ?></td>
-        <td class="mono"><?= $hasLow ? h(stock_n($f['lowStockLevel'])) : '-' ?></td>
-        <td class="mono"><?= $hasHigh ? h(stock_n($f['highStockLevel'])) : '-' ?></td>
-        <td style="text-align:center;white-space:nowrap"><?= inv_state_badge($st) ?></td>
-        <td style="white-space:nowrap;text-align:right;width:85px">
-          <?= action_menu([
-              ['label' => 'View', 'icon' => 'fa-eye', 'href' => $view],
-              ['label' => 'Edit', 'icon' => 'fa-pen', 'href' => url('finishedform', ['id' => $f['id']])],
-              ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => url('inventory', ['tab' => 'finished']), 'fields' => ['action' => 'delete_confirmed', 'id' => $f['id']], 'confirm' => 'Delete "' . ($f['name'] ?? '') . '"? This cannot be undone.', 'confirmTitle' => 'Delete Record?', 'confirmLabel' => 'Delete', 'danger' => true],
-          ]) ?>
-        </td>
-      </tr>
-    <?php endforeach; ?>
-    <?php if (!$p['rows']): ?>
-      <tr><td colspan="8"><?= empty_state($q !== '' || $status !== '' ? 'No finished goods match your search' : 'No finished goods tracked') ?></td></tr>
-    <?php endif; ?>
-    </tbody>
-  </table>
-  <?= $filtered ? pager_html($p) : '' ?>
-  </div>
-<?php else: ?>
-<div class="card-pp card-flush"><table class="pp-table">
-    <thead><tr>
-      <th style="width:45px">S.No</th>
-      <th style="min-width:180px">Tool</th>
-      <th style="white-space:nowrap">Category</th>
-      <th style="white-space:nowrap">Machine Type</th>
-      <th style="white-space:nowrap">Current Stock</th>
-      <th style="white-space:nowrap">Low Stock</th>
-      <th style="white-space:nowrap">High Stock</th>
-      <th style="white-space:nowrap">Life Used</th>
-      <th style="width:125px;text-align:center;white-space:nowrap">Status</th>
-      <th style="width:85px;text-align:right;white-space:nowrap">Actions</th>
-    </tr></thead>
-    <tbody>
-    <?php foreach ($p['rows'] as $i => $t):
-        $st = stock_tool_state($t);
-        $lp = stock_life_pct($t);
-        $view = url('tooldetail', ['id' => $t['id']]);
-    ?>
-      <tr data-href="<?= h($view) ?>"<?= $st === 'low' ? ' class="low-stock-row"' : '' ?>>
-        <td class="mono" style="color:var(--pp-stone-400)"><?= $p['start'] + $i + 1 ?></td>
-        <td><a href="<?= h($view) ?>" style="color:inherit;text-decoration:none"><?= h($t['name'] ?? '') ?></a></td>
-        <td><?= h(($t['category'] ?? '') ?: '-') ?></td><td><?= h(($t['machineType'] ?? '') ?: '-') ?></td>
-        <td class="mono"><?= h(stock_n($t['currentStock'] ?? 0)) ?> <?= h(($t['unit'] ?? '') ?: 'Pcs') ?></td>
-        <td class="mono"><?= h(stock_n($t['lowStockLevel'] ?? 0)) ?></td>
-        <td class="mono"><?= stock_truthy($t['highStockLevel'] ?? null) ? h(stock_n($t['highStockLevel'])) : '-' ?></td>
-        <td class="mono"><?= $lp !== null ? h($lp) . '%' : '-' ?></td>
-        <td style="text-align:center;white-space:nowrap"><?= inv_state_badge($st) ?></td>
-        <td style="white-space:nowrap;text-align:right;width:85px">
-          <?= action_menu([
-              ['label' => 'View', 'icon' => 'fa-eye', 'href' => $view],
-              ['label' => 'Edit', 'icon' => 'fa-pen', 'href' => url('toolform', ['id' => $t['id']])],
-              ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => url('inventory', ['tab' => 'tools']), 'fields' => ['action' => 'delete_confirmed', 'id' => $t['id']], 'confirm' => 'Delete "' . ($t['name'] ?? '') . '"? This cannot be undone.', 'confirmTitle' => 'Delete Record?', 'confirmLabel' => 'Delete', 'danger' => true],
-          ]) ?>
-        </td>
-      </tr>
-    <?php endforeach; ?>
-    <?php if (!$p['rows']): ?>
-      <tr><td colspan="10"><?= empty_state($q !== '' || $status !== '' ? 'No tools match your search' : 'No tools tracked yet', 'fa-screwdriver-wrench') ?></td></tr>
-    <?php endif; ?>
-    </tbody>
-  </table>
-  <?= $filtered ? pager_html($p) : '' ?>
-  </div>
-<?php endif; ?>
+    <div id="invTabContent" class="card-pp card-flush">
+      <div class="table-responsive">
+      <table class="pp-table" id="invTable">
+        <thead id="invThead"></thead>
+        <tbody id="invTbody"><tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
+      </table>
+      </div>
+      <div id="invPager"></div>
     </div>
-<?php else:
-    // Material Supply's own stock on hand: the customer's material that's been Received and Stored
-    // (msGrn rows with status 'stocked') minus whatever's since gone back to the customer (msReturns) -
-    // deliberately never mixed into rawMaterials' own stock, see ms_grn_apply_received() in purchasing.php.
-    $onHand = [];
-    foreach (db_scoped('msGrn') as $g) {
-        if (($g['status'] ?? '') !== 'stocked') continue;
-        $key = ($g['soId'] ?? '') . '|' . ($g['item'] ?? '') . '|' . ($g['unit'] ?? 'Kg');
-        if (!isset($onHand[$key])) $onHand[$key] = ['soId' => $g['soId'] ?? '', 'item' => $g['item'] ?? '', 'unit' => $g['unit'] ?? 'Kg', 'qty' => 0.0];
-        $onHand[$key]['qty'] += (float)($g['qty'] ?? 0);
-    }
-    foreach (db_scoped('msReturns') as $r) {
-        $key = ($r['soId'] ?? '') . '|' . ($r['item'] ?? '') . '|' . ($r['unit'] ?? 'Kg');
-        if (isset($onHand[$key])) $onHand[$key]['qty'] -= (float)($r['qty'] ?? 0);
-    }
-    $onHand = array_values(array_filter($onHand, fn($o) => round($o['qty'], 3) > 0.0001));
-    usort($onHand, fn($a, $b) => strcmp($a['soId'], $b['soId']) ?: strcasecmp($a['item'], $b['item']));
+    <script>
+    (function () {
+      var BASE = window.APP_BASE_URL || '';
+      var TAB = <?= json_encode($tab) ?>;
+      var thead = document.getElementById('invThead');
+      var tbody = document.getElementById('invTbody');
+      var pager = ppClientPaginate(document.getElementById('invPager'), function (items, start) { render(items, start); }, { perPage: 10 });
+      var allRows = [];
+      var searchInput = document.getElementById('invSearch');
+      var statusFilter = document.getElementById('invStatusFilter');
 
-    // Current Stock = On Hand minus whatever's already been issued out to a job card (production.php's
-    // "Issue Material" feature, which draws from these same Material Supply lines) - so this reflects
-    // what's actually still available, not just the total ever received.
-    $issuedByGroup = [];
-    foreach (db_scoped('jobCards') as $jIssued) {
-        foreach ($jIssued['materialIssues'] ?? [] as $mi) {
-            if (empty($mi['msId'])) continue;
-            $mSrc = db_find('materialSupplies', $mi['msId']);
-            if (!$mSrc) continue;
-            $issuedKey = ($mSrc['soId'] ?? '') . '|' . ($mi['materialName'] ?? '') . '|' . ($mi['unit'] ?? 'Kg');
-            $issuedByGroup[$issuedKey] = ($issuedByGroup[$issuedKey] ?? 0) + (float)($mi['qty'] ?? 0);
+      function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+      function num(n) { n = Math.round((Number(n) || 0) * 1000) / 1000; return String(n); }
+      function badge(state) {
+        var cls = { low: 'badge-red', high: 'badge-amber', life: 'badge-red' }[state] || 'badge-green';
+        var text = { low: 'Low Stock', high: 'High Stock', life: 'Life End', ok: 'OK' }[state] || 'OK';
+        return '<span class="badge-pp ' + cls + '">' + text + '</span>';
+      }
+      function truthy(v) { return v !== null && v !== undefined && v !== '' && Number(v) !== 0; }
+      function lifePctOf(t) {
+        if (!truthy(t.ratedLifeHours)) return null;
+        return Math.min(100, Math.round(((Number(t.usedLifeHours) || 0) / Number(t.ratedLifeHours)) * 100));
+      }
+      function stateOf(item) {
+        if (TAB === 'raw') {
+          if (item.currentStock <= (Number(item.reorderLevel) || 0)) return 'low';
+          if (truthy(item.highStockLevel) && item.currentStock >= Number(item.highStockLevel)) return 'high';
+          return 'ok';
         }
-    }
-    foreach ($onHand as &$oRow) {
-        $oKey = $oRow['soId'] . '|' . $oRow['item'] . '|' . $oRow['unit'];
-        $oRow['currentStock'] = round($oRow['qty'] - ($issuedByGroup[$oKey] ?? 0), 2);
-    }
-    unset($oRow);
+        if (TAB === 'finished') {
+          var hasLow = item.lowStockLevel !== null && item.lowStockLevel !== undefined && item.lowStockLevel !== '';
+          if (hasLow && item.currentStock <= Number(item.lowStockLevel)) return 'low';
+          if (truthy(item.highStockLevel) && item.currentStock >= Number(item.highStockLevel)) return 'high';
+          return 'ok';
+        }
+        // tools: low, then high, then life (mirrors stock_tool_state() exactly)
+        if (item.currentStock <= (Number(item.lowStockLevel) || 0)) return 'low';
+        if (truthy(item.highStockLevel) && item.currentStock >= Number(item.highStockLevel)) return 'high';
+        var lifePct = lifePctOf(item);
+        if (lifePct !== null && lifePct >= 90) return 'life';
+        return 'ok';
+      }
 
-    $msCustomerNamesInv = [];
-    foreach (db_scoped('saleOrders') as $msSo) {
-        $msCust = purchasing_customer($msSo['customerId'] ?? '');
-        $msCustomerNamesInv[$msSo['id']] = $msCust['name'] ?? '-';
-    }
+      function renderHead() {
+        if (TAB === 'raw') {
+          thead.innerHTML = '<tr><th style="width:45px">S.No</th><th style="min-width:180px">Material</th><th style="white-space:nowrap">Current Stock</th><th style="white-space:nowrap">Low Stock Level</th><th style="width:125px;text-align:center;white-space:nowrap">Status</th><th style="width:85px;text-align:right;white-space:nowrap">Actions</th></tr>';
+        } else if (TAB === 'finished') {
+          thead.innerHTML = '<tr><th style="width:45px">S.No</th><th style="min-width:180px">Product</th><th style="white-space:nowrap">Current Stock</th><th style="white-space:nowrap">Unit</th><th style="white-space:nowrap">Low Stock Level</th><th style="white-space:nowrap">High Stock Level</th><th style="width:125px;text-align:center;white-space:nowrap">Status</th><th style="width:85px;text-align:right;white-space:nowrap">Actions</th></tr>';
+        } else {
+          thead.innerHTML = '<tr><th style="width:45px">S.No</th><th style="min-width:180px">Tool</th><th style="white-space:nowrap">Category</th><th style="white-space:nowrap">Machine Type</th><th style="white-space:nowrap">Current Stock</th><th style="white-space:nowrap">Low Stock</th><th style="white-space:nowrap">High Stock</th><th style="white-space:nowrap">Life Used</th><th style="width:125px;text-align:center;white-space:nowrap">Status</th><th style="width:85px;text-align:right;white-space:nowrap">Actions</th></tr>';
+        }
+      }
 
-    $qInv = trim((string)get('q', ''));
-    $onHandFiltered = $qInv === '' ? $onHand : array_values(array_filter($onHand, function ($o) use ($qInv, $msCustomerNamesInv) {
-        $needle = mb_strtolower($qInv);
-        $hay = mb_strtolower($o['soId'] . ' ' . $o['item'] . ' ' . ($msCustomerNamesInv[$o['soId']] ?? ''));
-        return str_contains($hay, $needle);
-    }));
-    $pInv = paginate($onHandFiltered, 10);
-    ?>
-    <?= filter_bar_html('Search by SO No., customer or material…', []) ?>
-    <div class="card-pp card-flush"><table class="pp-table">
+      function render(list, start) {
+        var colspan = TAB === 'raw' ? 6 : (TAB === 'finished' ? 8 : 10);
+        if (!list.length) {
+          var noun = TAB === 'raw' ? 'raw materials' : (TAB === 'finished' ? 'finished goods' : 'tools');
+          var msg = allRows.length ? ('No ' + noun + ' match your search') : ('No ' + noun + ' tracked' + (TAB === 'tools' ? ' yet' : ''));
+          tbody.innerHTML = '<tr><td colspan="' + colspan + '"><div class="empty-state">' + msg + '</div></td></tr>';
+          return;
+        }
+        tbody.innerHTML = list.map(function (item, idx) {
+          var st = stateOf(item);
+          var rowAttr = st === 'low' ? ' class="low-stock-row"' : '';
+          var sno = '<td class="mono" style="color:var(--pp-stone-400)">' + (start + idx + 1) + '</td>';
+          if (TAB === 'raw') {
+            var view = BASE + '/pages/rawmaterialdetail.php?id=' + encodeURIComponent(item.id);
+            var incoming = Number(item.incomingQty) || 0;
+            return '<tr data-href="' + esc(view) + '"' + rowAttr + '>' + sno +
+              '<td><a href="' + esc(view) + '" style="color:inherit;text-decoration:none">' + esc(item.name) + '</a></td>' +
+              '<td><span class="mono">' + num(item.currentStock) + ' ' + esc(item.unit) + '</span>' +
+              (incoming > 0 ? ('<div style="font-size:10.5px;color:var(--pp-blue);font-weight:600">+' + num(incoming) + ' on order</div>') : '') + '</td>' +
+              '<td class="mono">' + num(item.reorderLevel) + ' ' + esc(item.unit) + '</td>' +
+              '<td style="text-align:center;white-space:nowrap">' + badge(st) + '</td>' +
+              '<td style="white-space:nowrap;text-align:right;width:85px">' +
+                '<a class="icon-btn" title="View" href="' + esc(view) + '"><i class="fa-solid fa-eye"></i></a> ' +
+                '<a class="icon-btn raw-delete" title="Delete" data-id="' + esc(item.id) + '" data-name="' + esc(item.name) + '" href="javascript:void(0)"><i class="fa-solid fa-trash"></i></a>' +
+              '</td></tr>';
+          }
+          if (TAB === 'finished') {
+            var fview = BASE + '/pages/finisheditemdetail.php?id=' + encodeURIComponent(item.id);
+            var hasLow = item.lowStockLevel !== null && item.lowStockLevel !== undefined && item.lowStockLevel !== '';
+            var hasHigh = item.highStockLevel !== null && item.highStockLevel !== undefined && item.highStockLevel !== '';
+            return '<tr data-href="' + esc(fview) + '"' + rowAttr + '>' + sno +
+              '<td><a href="' + esc(fview) + '" style="color:inherit;text-decoration:none">' + esc(item.name) + '</a></td>' +
+              '<td class="mono">' + num(item.currentStock) + '</td><td>' + esc(item.unit) + '</td>' +
+              '<td class="mono">' + (hasLow ? num(item.lowStockLevel) : '-') + '</td>' +
+              '<td class="mono">' + (hasHigh ? num(item.highStockLevel) : '-') + '</td>' +
+              '<td style="text-align:center;white-space:nowrap">' + badge(st) + '</td>' +
+              '<td style="white-space:nowrap;text-align:right;width:85px">' +
+                '<a class="icon-btn" title="View" href="' + esc(fview) + '"><i class="fa-solid fa-eye"></i></a> ' +
+                '<a class="icon-btn" title="Edit" href="' + BASE + '/pages/finishedform.php?id=' + encodeURIComponent(item.id) + '"><i class="fa-solid fa-pen"></i></a> ' +
+                '<a class="icon-btn fin-delete" title="Delete" data-id="' + esc(item.id) + '" data-name="' + esc(item.name) + '" href="javascript:void(0)"><i class="fa-solid fa-trash"></i></a>' +
+              '</td></tr>';
+          }
+          var tview = BASE + '/pages/tooldetail.php?id=' + encodeURIComponent(item.id);
+          var lp = lifePctOf(item);
+          var hasHighT = item.highStockLevel !== null && item.highStockLevel !== undefined && item.highStockLevel !== '' && Number(item.highStockLevel) > 0;
+          return '<tr data-href="' + esc(tview) + '"' + rowAttr + '>' + sno +
+            '<td><a href="' + esc(tview) + '" style="color:inherit;text-decoration:none">' + esc(item.name) + '</a></td>' +
+            '<td>' + esc(item.category || '-') + '</td><td>' + esc(item.machineType || '-') + '</td>' +
+            '<td class="mono">' + num(item.currentStock) + ' ' + esc(item.unit || 'Pcs') + '</td>' +
+            '<td class="mono">' + num(item.lowStockLevel) + '</td>' +
+            '<td class="mono">' + (hasHighT ? num(item.highStockLevel) : '-') + '</td>' +
+            '<td class="mono">' + (lp !== null ? lp + '%' : '-') + '</td>' +
+            '<td style="text-align:center;white-space:nowrap">' + badge(st) + '</td>' +
+            '<td style="white-space:nowrap;text-align:right;width:85px">' +
+              '<a class="icon-btn" title="View" href="' + esc(tview) + '"><i class="fa-solid fa-eye"></i></a> ' +
+              '<a class="icon-btn" title="Edit" href="' + BASE + '/pages/toolform.php?id=' + encodeURIComponent(item.id) + '"><i class="fa-solid fa-pen"></i></a> ' +
+              '<a class="icon-btn tool-delete" title="Delete" data-id="' + esc(item.id) + '" data-name="' + esc(item.name) + '" href="javascript:void(0)"><i class="fa-solid fa-trash"></i></a>' +
+            '</td></tr>';
+        }).join('');
+      }
+
+      function applyFilters() {
+        var q = (searchInput.value || '').trim().toLowerCase();
+        var status = statusFilter.value;
+        var filtered = allRows.filter(function (item) {
+          if (status && stateOf(item) !== status) return false;
+          if (!q) return true;
+          var hay = ((item.name || '') + ' ' + (item.id || '')).toLowerCase();
+          return hay.indexOf(q) !== -1;
+        });
+        pager.setData(filtered);
+      }
+
+      function apiUrlFor(tab) {
+        return { raw: '/api/rawmaterials.php', finished: '/api/finishedinventory.php', tools: '/api/tools.php' }[tab];
+      }
+
+      function load() {
+        renderHead();
+        fetch(BASE + apiUrlFor(TAB), { credentials: 'same-origin' })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            allRows = data.rawMaterials || data.finishedInventory || data.tools || [];
+            applyFilters();
+          })
+          .catch(function () { tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state">Could not load inventory.</div></td></tr>'; });
+      }
+
+      tbody.addEventListener('click', function (e) {
+        var btn = e.target.closest('.raw-delete, .fin-delete, .tool-delete');
+        if (!btn) return;
+        e.preventDefault(); e.stopPropagation();
+        var id = btn.dataset.id, name = btn.dataset.name;
+        var api = btn.classList.contains('raw-delete') ? '/api/rawmaterials.php' : (btn.classList.contains('fin-delete') ? '/api/finishedinventory.php' : '/api/tools.php');
+        ppConfirm('Delete "' + name + '"? This cannot be undone.', { title: 'Delete Record?', label: 'Delete' }).then(function (ok) {
+          if (!ok) return;
+          fetch(BASE + api + '?id=' + encodeURIComponent(id), {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            headers: { 'X-CSRF-Token': window.CSRF_TOKEN || '' }
+          }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, body: d }; }); })
+            .then(function (res) {
+              if (!res.ok) { alert(res.body.error || 'Delete failed.'); return; }
+              load();
+            })
+            .catch(function () { alert('Delete failed.'); });
+        });
+      });
+
+      [searchInput, statusFilter].forEach(function (el) {
+        el.addEventListener('input', applyFilters);
+        el.addEventListener('change', applyFilters);
+      });
+
+      load();
+    })();
+    </script>
+<?php else: ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="invMsSearch" class="list-search-box" placeholder="Search by SO No., customer or material…" autocomplete="off"></div>
+      </div>
+    </div></div>
+    <div class="card-pp card-flush">
+      <div class="table-responsive">
+      <table class="pp-table">
         <thead><tr>
           <th style="width:45px">S.No</th><th>SO No.</th><th>Customer</th><th style="min-width:180px">Material</th>
           <th style="white-space:nowrap">On Hand</th><th style="white-space:nowrap">Current Stock</th><th style="width:100px;text-align:right">Actions</th>
         </tr></thead>
-        <tbody>
-        <?php foreach ($pInv['rows'] as $i => $o): ?>
-          <tr>
-            <td class="mono" style="color:var(--pp-stone-400)"><?= $pInv['start'] + $i + 1 ?></td>
-            <td class="mono"><?php if ($o['soId'] !== ''): ?><a href="<?= h(url('saleorderdetail', ['id' => $o['soId']])) ?>" style="color:inherit;text-decoration:none"><?= h($o['soId']) ?></a><?php else: ?>-<?php endif; ?></td>
-            <td><?= h($msCustomerNamesInv[$o['soId']] ?? '-') ?></td>
-            <td><?= h($o['item']) ?></td>
-            <td class="mono"><?= h(purchasing_num($o['qty'])) ?> <?= h($o['unit']) ?></td>
-            <td class="mono" style="font-weight:700"><?= h(purchasing_num($o['currentStock'])) ?> <?= h($o['unit']) ?></td>
-            <td style="text-align:right"><a class="btn-soft" href="<?= h(url('grn', ['tab' => 'grn', 'source' => 'ms', 'q' => $o['soId']])) ?>" style="text-decoration:none;font-size:11px">View GRNs</a></td>
-          </tr>
-        <?php endforeach; ?>
-        <?php if (!$pInv['rows']): ?>
-          <tr><td colspan="7"><?= empty_state($qInv !== '' ? 'No customer-supplied material matches your search' : 'No customer-supplied material currently in stores - use Store Inventory on a Material Supply entry once it\'s received') ?></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="invMsTbody"><tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
       </table>
-      <?= $onHandFiltered ? pager_html($pInv) : '' ?>
+      </div>
+      <div id="invMsPager"></div>
     </div>
+    <script>
+    (function () {
+      var BASE = window.APP_BASE_URL || '';
+      var tbody = document.getElementById('invMsTbody');
+      var pager = ppClientPaginate(document.getElementById('invMsPager'), function (items, start) { render(items, start); }, { perPage: 10 });
+      var allRows = [];
+      var searchInput = document.getElementById('invMsSearch');
+
+      function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+      function num(n) { n = Math.round((Number(n) || 0) * 1000) / 1000; return String(n); }
+
+      function render(list, start) {
+        if (!list.length) {
+          var msg = allRows.length ? 'No customer-supplied material matches your search' : 'No customer-supplied material currently in stores &mdash; use Store Inventory on a Material Supply entry once it\'s received';
+          tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">' + msg + '</div></td></tr>';
+          return;
+        }
+        tbody.innerHTML = list.map(function (o, idx) {
+          var soLink = o.soId ? ('<a href="' + BASE + '/pages/saleorderdetail.php?id=' + encodeURIComponent(o.soId) + '" style="color:inherit;text-decoration:none">' + esc(o.soId) + '</a>') : '-';
+          var grnUrl = BASE + '/pages/grn.php?tab=grn&source=ms&q=' + encodeURIComponent(o.soId);
+          return '<tr>' +
+            '<td class="mono" style="color:var(--pp-stone-400)">' + (start + idx + 1) + '</td>' +
+            '<td class="mono">' + soLink + '</td>' +
+            '<td>' + esc(o.customerName || '-') + '</td>' +
+            '<td>' + esc(o.item) + '</td>' +
+            '<td class="mono">' + num(o.qty) + ' ' + esc(o.unit) +
+              (o.incoming > 0 ? ('<div style="font-size:10.5px;color:var(--pp-blue);font-weight:600">+' + num(o.incoming) + ' on order</div>') : '') + '</td>' +
+            '<td class="mono" style="font-weight:700">' + num(o.currentStock) + ' ' + esc(o.unit) + '</td>' +
+            '<td style="text-align:right"><a class="btn-soft" href="' + esc(grnUrl) + '" style="text-decoration:none;font-size:11px">View GRNs</a></td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      function applyFilters() {
+        var q = (searchInput.value || '').trim().toLowerCase();
+        var filtered = !q ? allRows : allRows.filter(function (o) {
+          var hay = ((o.soId || '') + ' ' + (o.item || '') + ' ' + (o.customerName || '')).toLowerCase();
+          return hay.indexOf(q) !== -1;
+        });
+        pager.setData(filtered);
+      }
+
+      function load() {
+        fetch(BASE + '/api/inventory.php?source=ms', { credentials: 'same-origin' })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { allRows = data.onHand || []; applyFilters(); })
+          .catch(function () { tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">Could not load inventory.</div></td></tr>'; });
+      }
+
+      searchInput.addEventListener('input', applyFilters);
+
+      load();
+    })();
+    </script>
 <?php endif; ?>
 <?php layout_end();

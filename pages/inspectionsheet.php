@@ -5,65 +5,27 @@ require_login();
 
 $co = current_company();
 
-$all = db_scoped('inspections');
-usort($all, fn($a, $b) => strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? '')) ?: strcmp((string)($b['id'] ?? ''), (string)($a['id'] ?? '')));
-
-$materialNames = [];
-foreach (db_scoped('rawMaterials') as $m) $materialNames[$m['id']] = $m['name'] ?? '';
-
-// One lookup per GRN (received qty, stocked/pending status, returnedQty) and the return reasons
-// raised against it, so every inspection row can show the full receiving picture without re-querying
-// per row. Purchase Order and Material Supply GRNs live in separate tables (grn / msGrn) - every
-// inspections row carries its own 'source' ('po' by default, 'ms' for pages/msgrninspection.php), which
-// says which lookup its own grnId belongs to.
-$grnById = [];
-foreach (db_scoped('grn') as $gr) $grnById[$gr['id']] = $gr;
-$msGrnById = [];
-foreach (db_scoped('msGrn') as $gr) $msGrnById[$gr['id']] = $gr;
-$returnReasonsByGrn = [];
-foreach (db_scoped('returns') as $rt) {
-    $gid = (string)($rt['grnId'] ?? '');
-    if ($gid === '') continue;
-    $reason = trim((string)($rt['reason'] ?? ''));
-    if ($reason === '') continue;
-    $returnReasonsByGrn[$gid][] = $reason;
-}
-foreach (db_scoped('msReturns') as $rt) {
-    $gid = (string)($rt['grnId'] ?? '');
-    if ($gid === '') continue;
-    $reason = trim((string)($rt['reason'] ?? ''));
-    if ($reason === '') continue;
-    $returnReasonsByGrn[$gid][] = $reason;
-}
-
-$q = trim((string)get('q', ''));
-$result = (string)get('result', '');
-$dateFrom = (string)get('inspFrom', '');
-$dateTo = (string)get('inspTo', '');
-$filtered = array_values(array_filter($all, function ($r) use ($q, $result, $dateFrom, $dateTo, $materialNames) {
-    if ($result !== '' && ($r['result'] ?? '') !== $result) return false;
-    $rd = (string)($r['date'] ?? '');
-    if ($dateFrom !== '' && ($rd === '' || $rd < $dateFrom)) return false;
-    if ($dateTo !== '' && ($rd === '' || $rd > $dateTo)) return false;
-    if ($q === '') return true;
-    $itemName = $materialNames[$r['materialId'] ?? ''] ?? ($r['item'] ?? '');
-    $needle = mb_strtolower($q);
-    $hay = mb_strtolower(($r['id'] ?? '') . ' ' . ($r['grnId'] ?? '') . ' ' . ($r['poId'] ?? '') . ' ' . ($r['materialSupplyId'] ?? '') . ' ' . $itemName . ' ' . ($r['inspector'] ?? ''));
-    return str_contains($hay, $needle);
-}));
-$pg = paginate($filtered, 15);
-
 layout_start('inspectionsheet');
 ?>
     <div class="page-head">
       <div><h3>Inspection Sheet</h3><div class="desc"><?= h($co['name']) ?> &middot; every saved inspection record, newest first</div></div>
     </div>
 
-    <?= filter_bar_html('Search by Inspection No., GRN No., PO No., item or inspector…', [
-        ['param' => 'result', 'label' => 'Result', 'options' => ['' => 'All Results', 'Pass' => 'Pass', 'Fail' => 'Fail']],
-    ], 'q', [], [
-        ['param' => 'insp', 'label' => 'Inspection Date'],
-    ]) ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="inspSearch" class="list-search-box" placeholder="Search by Inspection No., GRN No., PO No., item or inspector…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:160px"><label>Result</label>
+        <select class="form-select form-select-sm" id="inspResultFilter">
+          <option value="">All Results</option>
+          <option value="Pass">Pass</option>
+          <option value="Fail">Fail</option>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:140px"><label>Inspection Date From</label><input type="date" class="form-control form-control-sm" id="inspDateFrom"></div>
+      <div class="list-filter-field" style="min-width:140px"><label>Inspection Date To</label><input type="date" class="form-control form-control-sm" id="inspDateTo"></div>
+    </div></div>
 
     <div class="card-pp card-flush">
       <div class="table-responsive">
@@ -74,43 +36,87 @@ layout_start('inspectionsheet');
           <th>Stock Qty</th><th>Returned Qty</th><th>Return Reason</th><th>Date</th><th>Status</th>
           <th style="text-align:right">Actions</th>
         </tr></thead>
-        <tbody>
-        <?php foreach ($pg['rows'] as $i => $r):
-            $rowSource = ($r['source'] ?? 'po') === 'ms' ? 'ms' : 'po';
-            $itemName = $materialNames[$r['materialId'] ?? ''] ?? ($r['item'] ?? '-');
-            $grnId = (string)($r['grnId'] ?? '');
-            $grn = $grnId !== '' ? (($rowSource === 'ms' ? $msGrnById : $grnById)[$grnId] ?? null) : null;
-            $grnUrl = $grnId !== '' ? url($rowSource === 'ms' ? 'msgrninspection' : 'grninspection', ['id' => $grnId]) : '';
-            $receivedQty = isset($r['receivedQty']) ? (float)$r['receivedQty'] : (float)($grn['qty'] ?? 0);
-            $returnedQty = $rowSource === 'ms' ? (float)($grn['returnedQty'] ?? ($r['returnedQty'] ?? 0)) : ($grnId !== '' ? purchasing_grn_total_returned($grnId) : 0.0);
-            $stocked = ($grn['status'] ?? '') === 'stocked';
-            $stockQty = isset($r['storedQty']) ? (float)$r['storedQty'] : ($stocked ? max(0.0, round($receivedQty - $returnedQty, 3)) : 0.0);
-            $returnReason = implode('; ', $returnReasonsByGrn[$grnId] ?? []);
-            $status = ($r['result'] ?? '') !== '' ? strtoupper($r['result']) : 'NOT RECORDED';
-            $statusBadge = ($r['result'] ?? '') === 'Pass' ? 'badge-green' : (($r['result'] ?? '') === 'Fail' ? 'badge-red' : 'badge-stone');
-            $leftId = $rowSource === 'ms' ? (($r['materialSupplyId'] ?? '') ?: '-') : (($r['poId'] ?? '') ?: '-');
-        ?>
-          <tr>
-            <td class="mono" style="color:var(--pp-stone-400)"><?= $pg['start'] + $i + 1 ?></td>
-            <td class="mono" style="font-weight:600"><?= h($r['id'] ?? '') ?></td>
-            <td><?= h($itemName) ?></td>
-            <td class="mono"><?= h($leftId) ?> / <?= h($grnId ?: '-') ?></td>
-            <td class="mono"><?= h(purchasing_num($receivedQty)) ?> Kg</td>
-            <td class="mono"><?= isset($r['inspectedQty']) ? h(purchasing_num($r['inspectedQty'])) . ' Kg' : '-' ?></td>
-            <td class="mono"><?= (isset($r['storedQty']) || $stocked) ? h(purchasing_num($stockQty)) . ' Kg' : '-' ?></td>
-            <td class="mono"><?= $returnedQty > 0.0001 ? h(purchasing_num($returnedQty)) . ' Kg' : '-' ?></td>
-            <td><?= h($returnReason ?: '-') ?></td>
-            <td><?= h(!empty($r['date']) ? fmt_date($r['date']) : '-') ?></td>
-            <td><span class="badge-pp <?= $statusBadge ?>"><?= h($status) ?></span></td>
-            <td style="text-align:right"><?php if ($grnUrl): ?><a class="icon-btn" title="View GRN / Inspection" href="<?= h($grnUrl) ?>"><i class="fa-solid fa-eye"></i></a><?php else: ?>-<?php endif; ?></td>
-          </tr>
-        <?php endforeach; ?>
-        <?php if (!$pg['rows']): ?>
-          <tr><td colspan="12"><?= empty_state($q !== '' || $result !== '' ? 'No inspection records match your search' : 'No inspection records saved yet &mdash; use "Inspection" on a Goods Receipt to add one') ?></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="inspTbody"><tr><td colspan="12"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
       </table>
       </div>
-      <?= $filtered ? pager_html($pg) : '' ?>
+      <div id="inspPager"></div>
     </div>
+<script>
+(function () {
+  var BASE = window.APP_BASE_URL || '';
+  var tbody = document.getElementById('inspTbody');
+  var pager = ppClientPaginate(document.getElementById('inspPager'), function (pageItems, start) { render(pageItems, start); }, { perPage: 15 });
+  var allRows = [];
+  var searchInput = document.getElementById('inspSearch');
+  var resultFilter = document.getElementById('inspResultFilter');
+  var dateFrom = document.getElementById('inspDateFrom');
+  var dateTo = document.getElementById('inspDateTo');
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+  function pnum(n) { n = Math.round((Number(n) || 0) * 1000) / 1000; return String(n); }
+  function fmtDate(d) {
+    if (!d) return '-';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '-';
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+
+  function render(list, start) {
+    if (!list.length) {
+      var msg = allRows.length ? 'No inspection records match your search' : 'No inspection records saved yet &mdash; use "Inspection" on a Goods Receipt to add one';
+      tbody.innerHTML = '<tr><td colspan="12"><div class="empty-state">' + msg + '</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (r, idx) {
+      var grnUrl = r.grnId ? (BASE + '/pages/' + (r.source === 'ms' ? 'msgrninspection.php?id=' : 'grninspection.php?id=') + encodeURIComponent(r.grnId)) : '';
+      var status = r.result ? r.result.toUpperCase() : 'NOT RECORDED';
+      var badgeCls = r.result === 'Pass' ? 'badge-green' : (r.result === 'Fail' ? 'badge-red' : 'badge-stone');
+      return '<tr>' +
+        '<td class="mono" style="color:var(--pp-stone-400)">' + (start + idx + 1) + '</td>' +
+        '<td class="mono" style="font-weight:600">' + esc(r.id) + '</td>' +
+        '<td>' + esc(r.itemName) + '</td>' +
+        '<td class="mono">' + esc(r.leftId || '-') + ' / ' + esc(r.grnId || '-') + '</td>' +
+        '<td class="mono">' + esc(pnum(r.receivedQty)) + ' ' + esc(r.unit) + '</td>' +
+        '<td class="mono">' + (r.inspectedQty != null ? esc(pnum(r.inspectedQty)) + ' ' + esc(r.unit) : '-') + '</td>' +
+        '<td class="mono">' + (r.hasStored ? esc(pnum(r.stockQty)) + ' ' + esc(r.unit) : '-') + '</td>' +
+        '<td class="mono">' + (r.returnedQty > 0.0001 ? esc(pnum(r.returnedQty)) + ' ' + esc(r.unit) : '-') + '</td>' +
+        '<td>' + esc(r.returnReason || '-') + '</td>' +
+        '<td>' + esc(fmtDate(r.date)) + '</td>' +
+        '<td><span class="badge-pp ' + badgeCls + '">' + esc(status) + '</span></td>' +
+        '<td style="text-align:right">' + (grnUrl ? ('<a class="icon-btn" title="View GRN / Inspection" href="' + esc(grnUrl) + '"><i class="fa-solid fa-eye"></i></a>') : '-') + '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
+  function applyFilters() {
+    var q = (searchInput.value || '').trim().toLowerCase();
+    var result = resultFilter.value;
+    var from = dateFrom.value, to = dateTo.value;
+    var filtered = allRows.filter(function (r) {
+      if (result && (r.result || '') !== result) return false;
+      var d = r.date || '';
+      if (from && (!d || d < from)) return false;
+      if (to && (!d || d > to)) return false;
+      if (q && (r.q || '').indexOf(q) === -1) return false;
+      return true;
+    });
+    pager.setData(filtered);
+  }
+
+  function load() {
+    fetch(BASE + '/api/inspectionsheet.php', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { allRows = data.inspections || []; applyFilters(); })
+      .catch(function () { tbody.innerHTML = '<tr><td colspan="12"><div class="empty-state">Could not load inspection records.</div></td></tr>'; });
+  }
+
+  [searchInput, resultFilter, dateFrom, dateTo].forEach(function (el) {
+    el.addEventListener('input', applyFilters);
+    el.addEventListener('change', applyFilters);
+  });
+
+  load();
+})();
+</script>
 <?php layout_end();

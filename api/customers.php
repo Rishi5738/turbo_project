@@ -85,9 +85,8 @@ if ($method === 'POST') {
 
     $error = null;
     if ($name === '') $error = 'Customer name is required';
-    elseif (trim($data['contactPerson']) === '') $error = 'Contact person is required';
-    elseif ($e = validate_email($data['email'], true, 'Email')) $error = $e;
-    elseif ($e = validate_phone($data['phone'], true, 'Phone number')) $error = $e;
+    elseif ($e = validate_email($data['email'], false, 'Email')) $error = $e;
+    elseif ($e = validate_phone($data['phone'], false, 'Phone number')) $error = $e;
     elseif ($data['altPhone'] !== '' && ($e = validate_phone($data['altPhone'], false, 'Alternate phone number'))) $error = $e;
     elseif ($e = validate_gstin($data['gstin'], true, 'GSTIN')) $error = $e;
     elseif ($data['pan'] !== '' && ($e = validate_pan($data['pan'], false, 'PAN'))) $error = $e;
@@ -185,9 +184,8 @@ if ($method === 'PUT') {
 
     $error = null;
     if ($name === '') $error = 'Customer name is required';
-    elseif (trim($data['contactPerson']) === '') $error = 'Contact person is required';
-    elseif ($e = validate_email($data['email'], true, 'Email')) $error = $e;
-    elseif ($e = validate_phone($data['phone'], true, 'Phone number')) $error = $e;
+    elseif ($e = validate_email($data['email'], false, 'Email')) $error = $e;
+    elseif ($e = validate_phone($data['phone'], false, 'Phone number')) $error = $e;
     elseif ($data['altPhone'] !== '' && ($e = validate_phone($data['altPhone'], false, 'Alternate phone number'))) $error = $e;
     elseif ($e = validate_gstin($data['gstin'], true, 'GSTIN')) $error = $e;
     elseif ($data['pan'] !== '' && ($e = validate_pan($data['pan'], false, 'PAN'))) $error = $e;

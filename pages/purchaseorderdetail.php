@@ -38,10 +38,20 @@ $sgstRate = (float)($p['sgstRate'] ?? 0);
 $cgstAmount = $taxTotals['cgstAmount'];
 $sgstAmount = $taxTotals['sgstAmount'];
 $grandTotal = $taxTotals['grandTotal'];
+$advanceAmount = round((float)($p['advanceAmount'] ?? 0), 2);
+$balanceAmount = max(0.0, round($grandTotal - $advanceAmount, 2));
 
 $receivedQty = purchasing_po_received_qty($p);
 $pendingQty = purchasing_po_pending_qty($p);
-$receipts = is_array($p['receipts'] ?? null) ? $p['receipts'] : [];
+// Only an actual `grn` table row (one real "Receive Goods" entry) can be deleted via
+// purchasing_grn_delete() - a "-stored-N" split (Store Inventory) or "-RTN" (Return deduction) row
+// inside $receipts is a derived accounting entry, not a deletable GRN of its own.
+$realGrnIds = array_flip(array_map(fn($row) => (string)$row['id'], db_where('grn', 'poId', $p['id'])));
+// "Goods Receipt & Stock Inward History" shows only those real receiving events, not the "-stored-N"
+// / "-RTN" rows that same $p['receipts'] array also carries purely for internal stock bookkeeping -
+// those never represent an actual delivery and would otherwise clutter this history.
+$receipts = array_values(array_filter(is_array($p['receipts'] ?? null) ? $p['receipts'] : [], fn($row) => isset($realGrnIds[(string)($row['id'] ?? '')])));
+$rcPg = paginate($receipts, 10, 'rc');
 
 // Each line item's own remaining pending (its own qty minus what's been received against its own
 // material on this PO) - drives the per-item Receive Goods modal below.
@@ -57,6 +67,10 @@ foreach ($poLinesDetail as $line) {
     $linePending = max(0, round($lineOrdered - $lineReceived, 3));
     $lineDataDetail[] = ['materialId' => $lineMaterialId, 'item' => (string)($line['item'] ?? ''), 'pending' => $linePending, 'received' => $lineReceived];
 }
+// This PO's own combined qty only has one honest unit when every line item on it shares the same one -
+// a mixed-unit PO (e.g. Kg + Meter together) can't label a single summed total, so it's left blank.
+$poLineUnitsDetail = array_unique(array_map(fn($l) => $materialByIdDetail[$l['materialId']]['unit'] ?? 'Kg', $lineDataDetail));
+$poUnitDetail = count($poLineUnitsDetail) === 1 ? $poLineUnitsDetail[0] : '';
 
 if (is_post()) {
     csrf_verify();
@@ -86,7 +100,8 @@ if (is_post()) {
         $quantities = array_map('floatval', $rawQuantities);
         try {
             $res = purchasing_po_receive_goods($p['id'], $quantities, $date, $inv, $remarks, $by);
-            flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . ' Kg | Remaining Quantity: ' . purchasing_num($res['pendingQty']) . ' Kg.');
+            $poUnitSuffix = $poUnitDetail !== '' ? (' ' . $poUnitDetail) : '';
+            flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . $poUnitSuffix . ' | Remaining Quantity: ' . purchasing_num($res['pendingQty']) . $poUnitSuffix . '.');
         } catch (Throwable $ex) {
             flash_error($ex->getMessage());
         }
@@ -100,54 +115,10 @@ if (get('export') === 'receipt') {
     purchasing_po_print($p, true);
 }
 
-// Purchase Order PDF (was downloadPurchaseOrderPDF)
+// Purchase Order PDF: same Tally-style purchase voucher as the Receipt preview above, downloaded as
+// a real PDF file (not opened as a print-dialog preview) - so "PDF" always gives one actual document.
 if (get('export') === 'print') {
-    $poCo = company($p['companyId']) ?: current_company();
-    ob_start(); ?>
-    <div style="display:flex;justify-content:space-between;border-top:1px solid #e6e6e6;padding-top:12px;font-size:13px">
-      <div>
-        <b>Vendor:</b><br>
-        <?= h($v['name'] ?? '-') ?><br>
-        <?php if (!empty($v['contactPerson'])): ?>Contact: <?= h($v['contactPerson']) ?><br><?php endif; ?>
-        <?php if (!empty($v['phone'])): ?>Phone: <?= h($v['phone']) ?><?php if (!empty($v['altPhone'])): ?> / <?= h($v['altPhone']) ?><?php endif; ?><br><?php endif; ?>
-        <?php if (!empty($v['email'])): ?>Email: <?= h($v['email']) ?><br><?php endif; ?>
-        <?php if (!empty($v['gstin'])): ?>GSTIN: <?= h($v['gstin']) ?><br><?php endif; ?>
-        <?php if (!empty($v['pan'])): ?>PAN: <?= h($v['pan']) ?><br><?php endif; ?>
-        <?php if (!empty($v['address'])): ?><?= h($v['address']) ?><?php endif; ?>
-        <?php $cityStatePin = implode(', ', array_filter([$v['city'] ?? '', $v['state'] ?? '', $v['pincode'] ?? ''])); ?>
-        <?php if ($cityStatePin !== ''): ?><br><?= h($cityStatePin) ?><?php endif; ?>
-      </div>
-      <div style="text-align:right">
-        <b>PO No:</b> <?= h($p['id']) ?><br>
-        <b>Order Date:</b> <?= h(fmt_date($p['orderDate'] ?? '')) ?><br>
-        <b>Status:</b> <?= h(upper($st)) ?>
-        <?php if (!empty($p['expectedDate'])): ?><br><b>Expected Delivery:</b> <?= h(fmt_date($p['expectedDate'])) ?><?php endif; ?>
-      </div>
-    </div>
-    <table class="pp-table" style="margin-top:24px">
-      <thead><tr><th>Item / Description</th><th style="text-align:right">Qty</th><th style="text-align:right">Rate/Kg</th><th style="text-align:right">GST %</th><th style="text-align:right">Amount</th></tr></thead>
-      <tbody>
-        <?php foreach ($poLinesDetail as $pld):
-            $pldQty = (float)($pld['qty'] ?? 0);
-            $pldRate = (float)($pld['rate'] ?? 0);
-            $pldGst = (float)($pld['gstPct'] ?? 0);
-            $pldAmount = round($pldQty * $pldRate, 2);
-        ?>
-        <tr><td><?= h((string)($pld['item'] ?? '')) ?></td><td style="text-align:right"><?= h(purchasing_num($pldQty)) ?> Kg</td><td style="text-align:right"><?= h(inr($pldRate)) ?></td><td style="text-align:right"><?= $pldGst > 0 ? h(purchasing_num($pldGst)) . '%' : '-' ?></td><td style="text-align:right"><?= h(inr($pldAmount)) ?></td></tr>
-        <?php endforeach; ?>
-      </tbody>
-    </table>
-    <div style="text-align:right;font-size:12.5px;margin-top:12px">
-      <?php if ($cgstRate > 0): ?><div>CGST (<?= h(purchasing_num($cgstRate)) ?>%) &nbsp;&nbsp; <?= h(inr($cgstAmount)) ?></div><?php endif; ?>
-      <?php if ($sgstRate > 0): ?><div>SGST (<?= h(purchasing_num($sgstRate)) ?>%) &nbsp;&nbsp; <?= h(inr($sgstAmount)) ?></div><?php endif; ?>
-    </div>
-    <div style="text-align:right;font-weight:700;font-size:15px;margin-top:4px;border-top:1px solid #ccc;padding-top:10px">Order Value &nbsp;&nbsp; <?= h(inr($grandTotal)) ?></div>
-    <?php if (!empty($p['termsConditions'])): ?>
-    <div style="margin-top:24px;font-size:12px"><b>Terms &amp; Conditions:</b><br><?= nl2br(h($p['termsConditions'])) ?></div>
-    <?php endif; ?>
-    <div style="margin-top:36px;font-size:11px;color:#8c8278">This is a system generated Purchase Order from Turbo Group ERP.</div>
-    <?php
-    print_document('PURCHASE ORDER ' . $p['id'], [], [], ob_get_clean(), $poCo);
+    purchasing_po_print($p, false);
 }
 
 layout_start('purchaseorders');
@@ -178,13 +149,13 @@ $overdue = !empty($p['expectedDate']) && $st !== 'received' && $p['expectedDate'
           </h5>
           <div style="font-size:12.5px;color:var(--pp-stone-500);display:flex;align-items:center;flex-wrap:wrap;gap:6px">
             <span>Vendor:</span>
-            <span style="color:var(--pp-stone-800);font-weight:600;"><?= h($v['name'] ?? '-') ?></span>
+            <span style="color:#1C1917;font-weight:600;"><?= h($v['name'] ?? '-') ?></span>
           </div>
         </div>
         <?php if ($poSoId !== ''): ?>
         <div style="font-size:12.5px;color:var(--pp-stone-500);display:flex;align-items:center;flex-wrap:wrap;gap:6px">
           <span>SO No. / Customer:</span>
-          <span style="color:var(--pp-stone-800);font-weight:600;"><?= h($poSoId) ?><?= $poSoCustomerName !== '' ? ' &mdash; ' . h($poSoCustomerName) : '' ?></span>
+          <span style="color:#1C1917;font-weight:600;"><?= h($poSoId) ?><?= $poSoCustomerName !== '' ? ' &mdash; ' . h($poSoCustomerName) : '' ?></span>
         </div>
         <?php endif; ?>
       </div>
@@ -254,7 +225,8 @@ $overdue = !empty($p['expectedDate']) && $st !== 'received' && $p['expectedDate'
           </thead>
           <tbody>
             <tr>
-              <td><b>Taxable Subtotal</b> (<?= h(purchasing_num($qty)) ?> Kg &times; <?= h(inr($rate)) ?>/Kg)</td>
+              <?php $tsUnit = $poUnitDetail !== '' ? $poUnitDetail : 'Kg'; ?>
+              <td><b>Taxable Subtotal</b> (<?= h(purchasing_num($qty)) ?> <?= h($tsUnit) ?> &times; <?= h(inr($rate)) ?>/<?= h($tsUnit) ?>)</td>
               <td style="text-align:right">-</td>
               <td style="text-align:right;font-weight:600"><?= h(inr($subtotal)) ?></td>
             </tr>
@@ -273,6 +245,18 @@ $overdue = !empty($p['expectedDate']) && $st !== 'received' && $p['expectedDate'
               <td style="text-align:right;color:var(--pp-green)"><?= h(purchasing_num($cgstRate + $sgstRate)) ?>% GST</td>
               <td style="text-align:right;color:var(--pp-green);font-size:16px"><?= h(inr($grandTotal)) ?></td>
             </tr>
+            <?php if ($advanceAmount > 0.005): ?>
+            <tr>
+              <td>Advance Amount Paid</td>
+              <td style="text-align:right">-</td>
+              <td style="text-align:right">− <?= h(inr($advanceAmount)) ?></td>
+            </tr>
+            <tr style="font-weight:700">
+              <td style="color:var(--pp-red,#dc2626)"><b>Balance Amount</b></td>
+              <td style="text-align:right">-</td>
+              <td style="text-align:right;color:var(--pp-red,#dc2626);font-size:15px"><?= h(inr($balanceAmount)) ?></td>
+            </tr>
+            <?php endif; ?>
           </tbody>
         </table>
       </div>
@@ -282,9 +266,7 @@ $overdue = !empty($p['expectedDate']) && $st !== 'received' && $p['expectedDate'
     <div class="card-pp mt-3">
       <div class="d-flex justify-content-between align-items-center mb-2">
         <h6 style="margin-bottom:0"><i class="fa-solid fa-truck-ramp-box" style="color:var(--pp-green)"></i> Goods Receipt &amp; Stock Inward History (GRN)</h6>
-        <?php if ($pendingQty > 0): ?>
-        <button type="button" class="btn btn-pp" id="openReceiveModalBtn2" style="padding:4px 12px;font-size:12px;"><i class="fa-solid fa-plus me-1"></i>Receive Goods</button>
-        <?php else: ?>
+        <?php if ($pendingQty <= 0): ?>
         <span class="badge-pp badge-green"><i class="fa-solid fa-check me-1"></i>Fully Received</span>
         <?php endif; ?>
       </div>
@@ -310,12 +292,14 @@ $overdue = !empty($p['expectedDate']) && $st !== 'received' && $p['expectedDate'
             <?php if (!$receipts): ?>
             <tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No inward receipts recorded yet. Stock will update automatically upon receiving goods.</div></td></tr>
             <?php else: ?>
-            <?php foreach ($receipts as $idx => $rc): ?>
+            <?php foreach ($rcPg['rows'] as $idx => $rc): $idx += $rcPg['start'];
+              $rcUnit = $materialByIdDetail[(string)($rc['rawMaterialId'] ?? '')]['unit'] ?? 'Kg';
+            ?>
             <tr>
               <td class="mono" style="text-align:center;color:var(--pp-stone-400)"><?= $idx + 1 ?></td>
               <td class="mono" style="font-weight:600"><?= h($rc['id'] ?? '') ?></td>
               <td><?= h(fmt_date($rc['date'] ?? '')) ?></td>
-              <td class="mono text-success" style="text-align:right;font-weight:700">+<?= h(stock_in($rc['qty'] ?? 0)) ?> Kg</td>
+              <td class="mono text-success" style="text-align:right;font-weight:700">+<?= h(stock_in($rc['qty'] ?? 0)) ?> <?= h($rcUnit) ?></td>
               <td class="mono" style="text-align:right"><?= h(inr($rc['rate'] ?? $rate)) ?></td>
               <td class="mono" style="text-align:right"><?= h(inr($rc['amount'] ?? ((float)($rc['qty'] ?? 0) * $rate))) ?></td>
               <td class="mono"><?= h(($rc['invoiceNo'] ?? '') ?: '-') ?></td>
@@ -326,31 +310,34 @@ $overdue = !empty($p['expectedDate']) && $st !== 'received' && $p['expectedDate'
             <?php endif; ?>
           </tbody>
         </table>
+        <?= $receipts ? pager_html($rcPg) : '' ?>
       </div>
     </div>
 
     <!-- Receive Goods Modal -->
     <div id="receivePoModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:#fff;">
+      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:var(--pp-card);">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0;font-weight:700;display:flex;align-items:center;gap:8px;">
             <i class="fa-solid fa-truck-ramp-box" style="color:var(--pp-blue)"></i> Receive Goods / Inward Stock
           </h5>
           <button type="button" class="icon-btn" id="closeReceiveModalBtn" style="border:0;background:none;font-size:16px;cursor:pointer;">&times;</button>
         </div>
-        <div style="background:var(--pp-stone-50,#f8fafc);border:1px solid var(--pp-stone-200,#e2e8f0);border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;line-height:1.6;">
-          <div><b>PO No:</b> <span class="mono" style="font-weight:700"><?= h($p['id']) ?></span></div>
-          <div><b>Vendor:</b> <?= h($v['name'] ?? '-') ?></div>
+        <div style="background:#1A1A1A;border:1px solid #303030;border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;line-height:1.6;color:#fff;">
+          <div><b>PO No:</b> <span class="mono" style="font-weight:700;color:#fff"><?= h($p['id']) ?></span></div>
+          <div><b>Vendor:</b> <span style="color:#fff"><?= h($v['name'] ?? '-') ?></span></div>
         </div>
         <form method="post" action="<?= h(url('purchaseorderdetail', ['id' => $p['id']])) ?>" id="receivePoForm">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="receive_goods">
           <div class="mb-3">
-            <label class="form-label" style="font-weight:600;font-size:12px;">QUANTITY RECEIVED (Kg) — per item *</label>
-            <?php foreach ($lineDataDetail as $idx => $l): if ($l['pending'] <= 0) continue; ?>
+            <label class="form-label" style="font-weight:600;font-size:12px;">QUANTITY RECEIVED — per item *</label>
+            <?php foreach ($lineDataDetail as $idx => $l): if ($l['pending'] <= 0) continue;
+              $lUnit = $materialByIdDetail[$l['materialId']]['unit'] ?? 'Kg';
+            ?>
             <div style="border:1px solid var(--pp-stone-200,#e2e8f0);border-radius:6px;padding:8px 10px;margin-top:<?= $idx > 0 ? '8px' : '0' ?>">
-              <div style="font-size:12px;font-weight:600;margin-bottom:4px"><?= h($l['item']) ?></div>
-              <div style="font-size:11px;color:var(--pp-stone-500);margin-bottom:6px">Received so far: <span class="mono" style="color:var(--pp-green-dark,#15803d);font-weight:700"><?= h(purchasing_num($l['received'])) ?></span> Kg &nbsp;|&nbsp; Remaining pending: <span class="mono" style="color:var(--pp-blue);font-weight:700"><?= h(purchasing_num($l['pending'])) ?></span> Kg</div>
+              <div style="font-size:12px;font-weight:600;margin-bottom:4px"><?= h($l['item']) ?> (<?= h($lUnit) ?>)</div>
+              <div style="font-size:11px;color:var(--pp-stone-500);margin-bottom:6px">Received so far: <span class="mono" style="color:var(--pp-green-dark,#15803d);font-weight:700"><?= h(purchasing_num($l['received'])) ?></span> <?= h($lUnit) ?> &nbsp;|&nbsp; Remaining pending: <span class="mono" style="color:var(--pp-blue);font-weight:700"><?= h(purchasing_num($l['pending'])) ?></span> <?= h($lUnit) ?></div>
               <input type="number" step="any" min="0" max="<?= h($l['pending']) ?>" class="form-control" name="recvQty[<?= h($l['materialId']) ?>]" value="<?= h($l['pending']) ?>" placeholder="0">
             </div>
             <?php endforeach; ?>

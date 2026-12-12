@@ -8,6 +8,18 @@
  */
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/modules/production.php';
+require_once __DIR__ . '/../includes/modules/accounts.php'; // accounts_sync_entries/accounts_remove_entries (Scrap Sold ledger posting)
+
+/** Posts (or clears) this scrap entry's ledger impact - Credit, only once it's actually sold for real
+ *  money (Dr Bank / Cr Scrap Sales); "in-store" or "sent-recycle" aren't a sale, so nothing posts for
+ *  those - same idempotent pattern as every other module's accounts_sync_entries() call. */
+function scrap_api_sync_ledger(array $s): void {
+    $amt = ($s['disposedStatus'] ?? '') === 'sold' ? max(0.0, (float)($s['amount'] ?? 0)) : 0.0;
+    accounts_sync_entries('scrap', $s['id'], $s['date'] ?? today(), 'Scrap Sold - ' . $s['id'] . (!empty($s['soldTo']) ? ' to ' . $s['soldTo'] : ''), [
+        ['accountName' => 'Bank', 'accountType' => 'asset', 'drCr' => 'debit', 'amount' => $amt],
+        ['accountName' => 'Scrap Sales', 'accountType' => 'income', 'drCr' => 'credit', 'amount' => $amt],
+    ]);
+}
 
 header('Content-Type: application/json');
 if (!is_logged_in()) json_error('Not logged in.', 401);
@@ -75,6 +87,7 @@ if ($isUpdate) {
 
     $s = production_hydrate_record_identity($s);
     db_save('scrapEntries', $s);
+    scrap_api_sync_ledger($s);
 
     json_response(['scrapEntry' => $s]);
 }
@@ -124,6 +137,7 @@ if ($method === 'POST') {
     if (!empty($in['amount'])) $scrapRow['amount'] = (float)$in['amount'];
 
     db_save('scrapEntries', $scrapRow);
+    scrap_api_sync_ledger($scrapRow);
     json_response(['scrapEntry' => $scrapRow], 201);
 }
 
@@ -143,6 +157,7 @@ if ($method === 'DELETE') {
         }
     }
 
+    accounts_remove_entries('scrap', $id);
     db_delete('scrapEntries', $id);
     json_response(['success' => true]);
 }

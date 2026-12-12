@@ -53,9 +53,9 @@ layout_start('ewaybill');
         <a class="btn btn-pp" href="<?= h(url('ewaybillform')) ?>" style="text-decoration:none"><i class="fa-solid fa-plus me-1"></i>Create E-Way Bill</a>
       </div>
     </div>
-    <div class="card-pp mb-3" style="background:#fffbeb;border-color:#fde68a">
+    <div class="card-pp mb-3" style="background:rgba(245, 158, 11, .12);border-color:rgba(245, 158, 11, .4)">
       <div class="d-flex gap-2"><i class="fa-solid fa-circle-info mt-1" style="color:var(--pp-amber)"></i>
-      <div style="font-size:12.5px;color:#92400e">
+      <div style="font-size:12.5px;color:#FBBF24">
       <?php if (ewb_api_ready()): ?>
         <b>Connected:</b> E-way bills are generated through the <b>Whitebooks GSP EWB API</b> (<?= h(ewb_config()['mode']) ?>). Numbers, validity, vehicle updates and cancellations are exchanged with the GST portal.
       <?php else: ?>
@@ -68,12 +68,14 @@ layout_start('ewaybill');
         <thead><tr><th style="width:4%">S.No</th><th>EWB Ref</th><th>Invoice</th><th>Recipient</th><th>EWB No.</th><th>Valid Upto</th><th>Vehicle No</th><th style="text-align:right">Invoice Value</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody id="ewbTbody"><tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading e-way bills&hellip;</div></td></tr></tbody>
       </table>
+      <div id="ewbPager"></div>
     </div>
 <script>
 (function () {
   var BASE = window.APP_BASE_URL || '';
   var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('ewbTbody');
+  var pager = ppClientPaginate(document.getElementById('ewbPager'), function (pageItems, start) { render(pageItems, start); });
   var statusLabels = { pending: 'PENDING', generated: 'GENERATED', cancelled: 'CANCELLED', expired: 'EXPIRED' };
   var statusBadges = { pending: 'badge-amber', generated: 'badge-green', cancelled: 'badge-red', expired: 'badge-stone' };
 
@@ -88,10 +90,11 @@ layout_start('ewaybill');
   function inr(n) { return '₹' + (Number(n) || 0).toLocaleString('en-IN'); }
   function fmtEwbNo(n) { return String(n || '').replace(/\D/g, '').replace(/(\d{4})(?=\d)/g, '$1 ').trim(); }
 
-  function render(list) {
+  function render(list, start) {
     if (!list.length) { tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No e-way bill records</div></td></tr>'; return; }
     tbody.innerHTML = '';
     list.forEach(function (e, i) {
+      i += start;
       var st = e.effectiveStatus || 'pending';
       var val = (e.taxableValue > 0) ? (e.taxes ? e.taxes.total : 0) : 0;
       var detail = BASE + '/pages/ewaybilldetail.php?id=' + encodeURIComponent(e.id);
@@ -125,7 +128,7 @@ layout_start('ewaybill');
   function load() {
     fetch(BASE + '/api/ewaybill.php', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
-      .then(function (data) { if (data.ewayBills) render(data.ewayBills); })
+      .then(function (data) { if (data.ewayBills) pager.setData(data.ewayBills); })
       .catch(function () { tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state">Could not load e-way bills.</div></td></tr>'; });
   }
 

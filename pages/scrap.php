@@ -159,11 +159,11 @@ $p = paginate($filtered, 10);
               <td style="white-space:nowrap"><span class="badge-pp <?= h($cls) ?>"><?= h(strtoupper(str_replace('-', ' ', $ds))) ?></span></td>
               <td class="mono" style="text-align:right;white-space:nowrap;font-weight:600"><?= $val > 0 ? h(inr($val)) : '-' ?></td>
               <td style="text-align:center;white-space:nowrap">
-                <?= action_menu(array_filter([
+                <?= action_menu([
                     ['label' => 'Edit', 'icon' => 'fa-pen', 'class' => 'scrap-open', 'href' => '#', 'data' => $scrapDataArr],
-                    $ds === 'in-store' ? ['label' => 'Mark as Sold', 'icon' => 'fa-tag', 'class' => 'scrap-open', 'href' => '#', 'data' => $scrapDataArr + ['target' => 'sold']] : null,
-                    $ds === 'in-store' ? ['label' => 'Send to Recycle', 'icon' => 'fa-recycle', 'class' => 'scrap-open', 'href' => '#', 'data' => $scrapDataArr + ['target' => 'sent-recycle']] : null,
-                ])) ?>
+                    ['label' => 'Mark as Sold', 'icon' => 'fa-tag', 'class' => 'scrap-open', 'href' => '#', 'data' => $scrapDataArr + ['target' => 'sold']],
+                    ['label' => 'Send to Recycle', 'icon' => 'fa-recycle', 'class' => 'scrap-open', 'href' => '#', 'data' => $scrapDataArr + ['target' => 'sent-recycle']],
+                ]) ?>
               </td>
             </tr>
           <?php endforeach; ?>
@@ -178,7 +178,7 @@ $p = paginate($filtered, 10);
 
     <!-- Update Scrap Status / Sold Modal -->
     <div id="scrapStatusModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:#fff;">
+      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:var(--pp-card);">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0;font-weight:700;display:flex;align-items:center;gap:8px;">
             <i class="fa-solid fa-hand-holding-dollar" style="color:var(--pp-green)"></i> <span id="scrapModalTitle">Update Scrap Status</span>

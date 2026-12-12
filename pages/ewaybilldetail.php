@@ -35,7 +35,7 @@ $st = ewb_status($e);
 $t = ewb_taxes($e);
 $hasNo = !empty($e['ewbNo']);
 $cell = fn($label, $val, $col = 4) => '<div class="col-' . $col . '"><div style="font-size:11px;font-weight:700;color:var(--pp-stone-400);text-transform:uppercase;letter-spacing:.3px;margin-bottom:2px">' . h($label)
-    . '</div><div style="font-weight:600;color:var(--pp-stone-800);word-break:break-word">' . ($val === '' || $val === null ? '-' : $val) . '</div></div>';
+    . '</div><div style="font-weight:600;color:#1C1917;word-break:break-word">' . ($val === '' || $val === null ? '-' : $val) . '</div></div>';
 $stateName = fn($c) => isset(EWB_STATES[$c]) ? EWB_STATES[$c] . ' (' . $c . ')' : '';
 
 // ---- printable e-way bill ----
@@ -124,9 +124,9 @@ $cancelable = in_array($st, ['generated', 'expired'], true) && (empty($e['ewbDat
     </div>
 
     <?php if ($st === 'cancelled'): ?>
-    <div class="card-pp" style="background:#fef2f2;border-color:#fecaca"><div style="font-size:12.5px;color:#991b1b"><b>Cancelled</b> on <?= h(ewb_dt($e['cancelDate'] ?? '')) ?> &middot; <?= h($e['cancelReason'] ?? '') ?><?= !empty($e['cancelRemarks']) ? ' &middot; ' . h($e['cancelRemarks']) : '' ?></div></div>
+    <div class="card-pp" style="background:rgba(239, 68, 68, .14);border-color:rgba(239, 68, 68, .4)"><div style="font-size:12.5px;color:#F87171"><b>Cancelled</b> on <?= h(ewb_dt($e['cancelDate'] ?? '')) ?> &middot; <?= h($e['cancelReason'] ?? '') ?><?= !empty($e['cancelRemarks']) ? ' &middot; ' . h($e['cancelRemarks']) : '' ?></div></div>
     <?php elseif ($st === 'expired'): ?>
-    <div class="card-pp" style="background:#fffbeb;border-color:#fde68a"><div style="font-size:12.5px;color:#92400e"><b>Expired.</b> The validity of this e-way bill has ended. Create a new e-way bill (or extend validity on the GST portal) if the goods are still in transit.</div></div>
+    <div class="card-pp" style="background:rgba(245, 158, 11, .12);border-color:rgba(245, 158, 11, .4)"><div style="font-size:12.5px;color:#FBBF24"><b>Expired.</b> The validity of this e-way bill has ended. Create a new e-way bill (or extend validity on the GST portal) if the goods are still in transit.</div></div>
     <?php endif; ?>
 
     <div class="card-pp">

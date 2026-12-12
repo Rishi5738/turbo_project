@@ -5,7 +5,8 @@
  * GET    (no id)   -> list (scoped to active company, newest date first - mirrors pages/materialsupply.php)
  * POST             -> create, mirrors pages/materialsupplyform.php exactly
  * PUT    ?id=<id>  -> update, mirrors pages/materialsupplyform.php exactly
- * DELETE ?id=<id>  -> delete, mirrors pages/materialsupply.php exactly (no dependency check there either)
+ * DELETE ?id=<id>  -> delete (also removes linked records via ms_delete_linked_records(), mirroring
+ *                      pages/materialsupply.php's own delete_confirmed handler exactly)
  */
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/modules/purchasing.php';
@@ -44,8 +45,23 @@ function materialsupply_api_party_name(array $m): string {
     return $party['name'] ?? '-';
 }
 
+/** Customer id this entry's party resolves to (via its linked Sale Order, else its own partyId for a
+ *  direct Customer-sourced entry) - mirrors pages/materialsupply.php's ms_party_id(), drives the list's
+ *  Customer filter. */
+function materialsupply_api_party_id(array $m): string {
+    if (!empty($m['soId'])) {
+        $so = db_find('saleOrders', $m['soId']);
+        if ($so) return (string)($so['customerId'] ?? '');
+    }
+    return ($m['source'] ?? '') === 'Customer' ? (string)($m['partyId'] ?? '') : '';
+}
+
 function materialsupply_api_with_party(array $m): array {
     $m['partyName'] = materialsupply_api_party_name($m);
+    $m['partyIdResolved'] = materialsupply_api_party_id($m);
+    $m['status'] = ms_entry_status($m);
+    $m['badge'] = ms_badge($m['status']);
+    $m['lineData'] = ms_line_data($m);
     if (!empty($m['jobCardId'])) {
         $jc = production_jobcard($m['jobCardId']);
         $m['jobCardLabel'] = $jc ? $jc['id'] . ' - ' . ($jc['item'] ?? '') : $m['jobCardId'];
@@ -194,6 +210,7 @@ if ($method === 'DELETE') {
     $id = materialsupply_api_id($in);
     $m = materialsupply_api_find($id);
     if (!$m) json_error('Material supply entry not found.', 404);
+    ms_delete_linked_records($m['id']);
     db_delete('materialSupplies', $m['id']);
     json_response(['ok' => true]);
 }

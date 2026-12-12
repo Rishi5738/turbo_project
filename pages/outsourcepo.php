@@ -83,11 +83,13 @@ layout_start('outsourcepo');
         <thead><tr><th style="width:4%">S.No</th><th>PO No.</th><th>Vendor</th><th>Item</th><th>Qty Sent</th><th>Qty Received</th><th>Sent Date</th><th>Received Date</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody id="opoTbody"><tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading outsource POs&hellip;</div></td></tr></tbody>
       </table>
+      <div id="opoPager"></div>
     </div>
 <script>
 (function () {
   var BASE = window.APP_BASE_URL || '';
   var tbody = document.getElementById('opoTbody');
+  var pager = ppClientPaginate(document.getElementById('opoPager'), function (pageItems, start) { render(pageItems, start); });
   var csrf = window.CSRF_TOKEN || '';
   var vendorNames = <?= json_encode($vendorNames) ?>;
 
@@ -100,13 +102,14 @@ layout_start('outsourcepo');
     return p[2] + ' ' + m[parseInt(p[1], 10) - 1] + ' ' + p[0];
   }
 
-  function render(list) {
+  function render(list, start) {
     tbody.innerHTML = '';
     if (!list.length) {
       tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No outsource POs yet</div></td></tr>';
       return;
     }
     list.forEach(function (o, i) {
+      i += start;
       var st = o.status || 'sent';
       var vendorName = vendorNames[o.vendorId] || '-';
       var badge = '<span class="badge-pp ' + (st === 'received' ? 'badge-green' : 'badge-amber') + '">' + esc(st.toUpperCase()) + '</span>';
@@ -134,7 +137,7 @@ layout_start('outsourcepo');
     fetch(BASE + '/api/outsourcepo.php', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        if (data.outsourcePOs) render(data.outsourcePOs);
+        if (data.outsourcePOs) pager.setData(data.outsourcePOs);
       })
       .catch(function () {
         tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state">Could not load outsource POs.</div></td></tr>';

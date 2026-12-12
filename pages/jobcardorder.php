@@ -90,7 +90,7 @@ layout_start('jobcardorder');
       <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
         <div>
           <b style="font-size:14.5px"><?= h($j['id']) ?></b>
-          <span class="jc-stage-badge badge-pp badge-orange" data-jc-id="<?= h($j['id']) ?>" style="margin-left:8px"><?= h($r['isDone'] ? 'Done' : $r['stageName']) ?></span>
+          <span class="jc-stage-badge badge-pp <?= $r['isDone'] ? 'badge-green' : 'badge-orange' ?>" data-jc-id="<?= h($j['id']) ?>" style="margin-left:8px"><?= $r['isDone'] ? '<i class="fa-solid fa-check-double me-1"></i>Completed' : h($r['stageName']) ?></span>
         </div>
         <div class="jc-order-detail-actions">
           <a class="btn-soft" href="<?= h($detailUrl) ?>" style="text-decoration:none"><i class="fa-solid fa-list-check me-1"></i>Open Job Card</a>
@@ -108,9 +108,9 @@ layout_start('jobcardorder');
 
     <!-- Delete Confirmation Modal Popup -->
     <div id="deleteJcModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px)">
-      <div class="card-pp" style="max-width:440px;width:92%;margin:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border-radius:12px;padding:24px;background:#fff;border:1px solid var(--pp-stone-200);animation:jcPopIn .18s ease-out">
+      <div class="card-pp" style="max-width:440px;width:92%;margin:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border-radius:12px;padding:24px;background:var(--pp-card);border:1px solid var(--pp-stone-200);animation:jcPopIn .18s ease-out">
         <div class="d-flex align-items-center justify-content-between mb-3 pb-2" style="border-bottom:1px solid var(--pp-stone-200)">
-          <h5 style="margin:0;font-size:16.5px;font-weight:700;color:var(--pp-stone-900)"><i class="fa-solid fa-triangle-exclamation text-danger me-2"></i>Delete Job Card</h5>
+          <h5 style="margin:0;font-size:16.5px;font-weight:700;color:#1C1917"><i class="fa-solid fa-triangle-exclamation text-danger me-2"></i>Delete Job Card</h5>
           <button type="button" onclick="closeJcDeleteModal()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--pp-stone-400);line-height:1">&times;</button>
         </div>
         <form method="post" action="<?= h(url('jobcardorder', $backParams)) ?>">

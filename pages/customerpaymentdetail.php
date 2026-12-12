@@ -20,6 +20,7 @@ foreach ($pays as $p) {
     $mode = ($p['mode'] ?? '') ?: 'Other';
     $modeTotals[$mode] = ($modeTotals[$mode] ?? 0) + (float)($p['amount'] ?? 0);
 }
+$payPg = paginate($pays, 20);
 
 if (get('export') === 'print') {
     $rows = [];
@@ -73,7 +74,7 @@ layout_start('customers');
           <th style="text-align:right">Amount</th><th>Mode</th><th>Reference No.</th><th style="text-align:right">View</th>
         </tr></thead>
         <tbody>
-        <?php foreach ($pays as $i => $p):
+        <?php foreach ($payPg['rows'] as $i => $p): $i += $payPg['start'];
             $inv = !empty($p['invoiceId']) ? db_find('invoices', $p['invoiceId']) : null;
             $u = url('paymentdetail', ['paymentDetailId' => $p['id'], 'detailBackView' => 'customerpaymentdetail', 'custId' => $c['id']]);
         ?>
@@ -97,10 +98,11 @@ layout_start('customers');
           </tr>
         </tfoot>
       </table>
+      <?= pager_html($payPg) ?>
       <?php else: ?>
       <div class="empty-state" style="padding:48px 20px">
         <i class="fa-solid fa-inbox" style="font-size:32px;margin-bottom:12px;display:block"></i>
-        <div style="font-size:15px;font-weight:700;color:var(--pp-stone-800)">No Payments Recorded</div>
+        <div style="font-size:15px;font-weight:700;color:#1C1917">No Payments Recorded</div>
         <div style="font-size:12px;color:var(--pp-stone-500);margin-top:4px">This customer has no payment history yet.</div>
       </div>
       <?php endif; ?>

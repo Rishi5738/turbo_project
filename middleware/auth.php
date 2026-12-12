@@ -66,7 +66,8 @@ function active_nav_id(string $view): string {
     if ($view === 'componentform') return 'components';
     if ($view === 'reminderform') return 'reminders';
     if ($view === 'completereworkform') return 'rework';
-    if ($view === 'companyeditform' || $view === 'companydetail' || str_starts_with($view, 'machine') || $view === 'processtypeform') return 'settings';
+    if ($view === 'companyeditform' || $view === 'companydetail') return 'settings';
+    if (str_starts_with($view, 'machine') || $view === 'processtypeform') return 'machinemaster';
     return $view;
 }
 

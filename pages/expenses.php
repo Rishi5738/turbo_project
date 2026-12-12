@@ -76,12 +76,14 @@ layout_start('expenses');
       <thead><tr><th style="width:4%">S.No</th><th style="width:10%">Date</th><th style="width:14%">Category</th><th style="width:10%;text-align:right">Amount</th><th style="width:13%">Paid From</th><th style="width:41%">Narration</th><th style="width:8%;text-align:right">Actions</th></tr></thead>
       <tbody id="expTbody"><tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading expenses&hellip;</div></td></tr></tbody>
     </table>
+    <div id="expPager"></div>
     </div>
 <script>
 (function () {
   var BASE = window.APP_BASE_URL || '';
   var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('expTbody');
+  var pager = ppClientPaginate(document.getElementById('expPager'), function (pageItems, start) { render(pageItems, start); });
 
   function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
   function inr(n) { return '₹' + (Number(n) || 0).toLocaleString('en-IN'); }
@@ -93,10 +95,11 @@ layout_start('expenses');
     return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
   }
 
-  function render(list) {
+  function render(list, start) {
     if (!list.length) { tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">No expenses recorded yet</div></td></tr>'; return; }
     tbody.innerHTML = '';
     list.forEach(function (e, i) {
+      i += start;
       var viewUrl = BASE + '/pages/expenses.php?action=view&id=' + encodeURIComponent(e.id);
       var editUrl = BASE + '/pages/expenseform.php?id=' + encodeURIComponent(e.id);
       var tr = document.createElement('tr');
@@ -122,7 +125,7 @@ layout_start('expenses');
   function load() {
     fetch(BASE + '/api/expenses.php', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
-      .then(function (data) { if (data.expenses) render(data.expenses); })
+      .then(function (data) { if (data.expenses) pager.setData(data.expenses); })
       .catch(function () { tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">Could not load expenses.</div></td></tr>'; });
   }
 

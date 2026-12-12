@@ -20,16 +20,26 @@ function jobcards_api_shape(array $j): array {
     $cur = (int)($j['currentStage'] ?? 0);
     $so = db_find('saleOrders', $j['soId'] ?? '');
     $ms = $so ? null : db_find('materialSupplies', $j['materialSupplyId'] ?? '');
+    // A job card sourced from a Material Supply entry that was itself auto-synced from a Sale Order
+    // still belongs to that same order - mirrors pages/jobcards.php's own $orderSo resolution exactly,
+    // so the list's grouping/customer name/order dates never drift from the page that used to compute them.
+    $orderSo = $so ?: (($ms && !empty($ms['soId'])) ? db_find('saleOrders', $ms['soId']) : null);
     return [
         'id' => $j['id'],
         'soId' => $j['soId'] ?? '',
         'materialSupplyId' => $j['materialSupplyId'] ?? '',
+        'hasSo' => $so !== null,
+        'msId' => $ms['id'] ?? '',
+        'orderSoId' => $orderSo['id'] ?? '',
+        'orderDate' => $orderSo['orderDate'] ?? '',
+        'dueDate' => $orderSo['dueDate'] ?? '',
         'item' => $j['item'] ?? '',
         'qty' => $j['qty'] ?? 0,
         'currentStage' => $cur,
         'currentStageName' => $stageNames[$cur] ?? '',
+        'isDone' => production_jc_is_done($j),
         'stageStatus' => $j['stageStatus'] ?? '',
-        'customerName' => $so ? production_customer_name($so) : ($ms ? production_ms_party_name($ms) : ''),
+        'customerName' => $orderSo ? (production_customer_name($orderSo) ?: '-') : ($ms ? production_ms_party_name($ms) : '-'),
         'assignedTo' => $j['assignedTo'] ?? '',
         'createdDate' => $j['createdDate'] ?? '',
         'stages' => array_map(fn($s) => ['name' => $s, 'status' => $j['stages'][$s]['status'] ?? 'pending'], $stageNames),

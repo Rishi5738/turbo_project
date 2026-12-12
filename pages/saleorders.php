@@ -5,27 +5,7 @@ require_login();
 
 $co = current_company();
 
-if (is_post() && post('action') === 'delete_confirmed') {
-    csrf_verify();
-    $s = sales_find_scoped('saleOrders', post('id'));
-    if (!$s) {
-        flash_error('Sale order not found.');
-    } elseif ($deps = sales_so_deps($s['id'])) {
-        flash_error('Cannot delete ' . $s['id'] . ': it is linked to ' . implode(', ', $deps) . '. Delete those first.');
-    } else {
-        db_delete('saleOrders', $s['id']);
-        flash_success('Sale Order deleted');
-    }
-    redirect(url('saleorders'));
-}
-
 $all = db_scoped('saleOrders');
-// One Material Supply entry per Sale Order (kept in sync by soId, see api/saleorders.php) - used to
-// toggle each row's "Material Supply" action between Add/Edit and to hide Delete once one exists.
-$msBySo = [];
-foreach (db_scoped('materialSupplies') as $m) {
-    if (!empty($m['soId']) && !isset($msBySo[$m['soId']])) $msBySo[$m['soId']] = $m;
-}
 
 if (get('export') === 'csv') {
     // One row per line item (matching the order form's Line Items table). Order-level fields
@@ -108,27 +88,6 @@ if (get('export') === 'print') {
 }
 
 layout_start('saleorders');
-
-// ---- Search + Status + Order Date filter ----
-$q = trim((string)get('q', ''));
-$status = (string)get('status', '');
-$dateFrom = (string)get('orderFrom', '');
-$dateTo = (string)get('orderTo', '');
-$custNames = [];
-foreach (db_scoped('customers') as $c) $custNames[$c['id']] = $c['name'] ?? '';
-
-$filtered = array_values(array_filter($all, function ($s) use ($q, $status, $dateFrom, $dateTo, $custNames) {
-    if ($status !== '' && ($s['status'] ?? '') !== $status) return false;
-    $od = (string)($s['orderDate'] ?? '');
-    if ($dateFrom !== '' && ($od === '' || $od < $dateFrom)) return false;
-    if ($dateTo !== '' && ($od === '' || $od > $dateTo)) return false;
-    if ($q === '') return true;
-    $needle = mb_strtolower($q);
-    $hay = mb_strtolower(($s['id'] ?? '') . ' ' . ($custNames[$s['customerId'] ?? ''] ?? '') . ' ' . ($s['item'] ?? ''));
-    return str_contains($hay, $needle);
-}));
-
-$p = paginate($filtered, 10);
 ?>
     <div class="page-head">
       <div><h3>Sale Orders</h3><div class="desc"><?= h($co['name']) ?> &middot; client purchase orders received</div></div>
@@ -139,49 +98,156 @@ $p = paginate($filtered, 10);
       </div>
     </div>
 
-    <?= filter_bar_html('Search by SO No., customer or item…', [
-        ['param' => 'status', 'label' => 'Status', 'options' => ['' => 'All Status', 'in-progress' => 'In Progress', 'completed' => 'Completed']],
-    ], 'q', [], [
-        ['param' => 'order', 'label' => 'Order Date'],
-    ]) ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="soSearch" class="list-search-box" placeholder="Search by SO No., customer or item…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:180px"><label>Status</label>
+        <select class="form-select form-select-sm" id="soStatusFilter">
+          <option value="">All Status</option>
+          <option value="in-progress">In Progress</option>
+          <option value="completed">Completed</option>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:140px"><label>Order Date From</label><input type="date" class="form-control form-control-sm" id="soDateFrom"></div>
+      <div class="list-filter-field" style="min-width:140px"><label>Order Date To</label><input type="date" class="form-control form-control-sm" id="soDateTo"></div>
+    </div></div>
 
     <div class="card-pp card-flush">
       <table class="pp-table">
         <thead><tr><th style="width:4%">S.No</th><th>Order Date</th><th>Due Date</th><th>SO No.</th><th>Customer</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
-        <tbody>
-        <?php foreach ($p['rows'] as $i => $s):
-            $view = url('saleorderdetail', ['id' => $s['id']]);
-            $due = $s['dueDate'] ?? '';
-            $custName = $custNames[$s['customerId'] ?? ''] ?? '-';
-            $ms = $msBySo[$s['id']] ?? null;
-            $msUrl = $ms
-                ? url('materialsupplyform', ['id' => $ms['id'], 'detailBackView' => 'saleorders'])
-                : url('materialsupplyform', ['soId' => $s['id'], 'detailBackView' => 'saleorders']);
-        ?>
-          <tr data-href="<?= h($view) ?>">
-            <td class="mono" style="color:var(--pp-stone-400)"><?= $p['start'] + $i + 1 ?></td>
-            <td><?= h($s['orderDate'] ? fmt_date($s['orderDate']) : '') ?></td>
-            <td><?= h($due ? fmt_date($due) : '') ?></td>
-            <td class="mono"><a href="<?= h($view) ?>" style="color:inherit;text-decoration:none"><?= h($s['id']) ?></a></td>
-            <td><?= h($custName) ?></td>
-            <td><?= sales_so_status_badge($s) ?></td>
-            <td style="white-space:nowrap;text-align:right">
-              <?= action_menu([
-                  ['label' => 'View', 'icon' => 'fa-eye', 'href' => $view],
-                  ['label' => 'Edit', 'icon' => 'fa-pen', 'href' => url('saleorderform', ['id' => $s['id']])],
-                  ['label' => $ms ? 'Edit Material Supply' : 'Material Supply', 'icon' => 'fa-dolly', 'href' => $msUrl],
-                  // Once a Material Supply entry is linked to this order, deleting the order would orphan
-                  // it, so the Delete action is hidden instead of offered.
-                  $ms ? null : ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => url('saleorders'), 'fields' => ['action' => 'delete_confirmed', 'id' => $s['id']], 'confirm' => 'Are you sure you want to delete Sale Order ' . $s['id'] . '? This action cannot be undone.', 'confirmTitle' => 'Delete Sale Order ' . $s['id'] . '?', 'confirmLabel' => 'Delete', 'danger' => true],
-              ]) ?>
-            </td>
-          </tr>
-        <?php endforeach; ?>
-        <?php if (!$p['rows']): ?>
-          <tr><td colspan="7"><?= empty_state($q !== '' || $status !== '' ? 'No sale orders match your search' : 'No sale orders yet') ?></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="soTbody"><tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading sale orders&hellip;</div></td></tr></tbody>
       </table>
-      <?= $filtered ? pager_html($p) : '' ?>
+      <div id="soPager"></div>
     </div>
+<script>
+(function () {
+  var BASE = window.APP_BASE_URL || '';
+  var csrf = window.CSRF_TOKEN || '';
+  var tbody = document.getElementById('soTbody');
+  var pager = ppClientPaginate(document.getElementById('soPager'), function (pageItems, start) { render(pageItems, start); }, { perPage: 10 });
+  var allOrders = [];
+  var custNames = {};
+  var msBySo = {};
+  var searchInput = document.getElementById('soSearch');
+  var statusFilter = document.getElementById('soStatusFilter');
+  var dateFrom = document.getElementById('soDateFrom');
+  var dateTo = document.getElementById('soDateTo');
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+  function fmtDate(d) {
+    if (!d) return '';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '';
+    var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+  function statusBadge(s) {
+    var st = s.status || '';
+    var cls = st === 'in-progress' ? 'badge-amber' : 'badge-green';
+    return '<span class="badge-pp ' + cls + '">' + esc(st.toUpperCase()) + '</span>';
+  }
+
+  function render(list, start) {
+    if (!list.length) {
+      var msg = allOrders.length ? 'No sale orders match your search' : 'No sale orders yet';
+      tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">' + msg + '</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    list.forEach(function (s, i) {
+      i += start;
+      var view = BASE + '/pages/saleorderdetail.php?id=' + encodeURIComponent(s.id);
+      var editUrl = BASE + '/pages/saleorderform.php?id=' + encodeURIComponent(s.id);
+      var custName = custNames[s.customerId] || '-';
+      var ms = msBySo[s.id] || null;
+      var msUrl = ms
+        ? BASE + '/pages/materialsupplyform.php?id=' + encodeURIComponent(ms.id) + '&detailBackView=saleorders'
+        : BASE + '/pages/materialsupplyform.php?soId=' + encodeURIComponent(s.id) + '&detailBackView=saleorders';
+      var tr = document.createElement('tr');
+      tr.dataset.href = view;
+      // Once a Material Supply entry is linked to this order, deleting the order would orphan it,
+      // so the Delete action is hidden instead of offered (mirrors api/saleorders.php DELETE's own check).
+      var deleteItem = ms ? '' :
+          '<li><button type="button" class="dropdown-item text-danger so-del" data-id="' + esc(s.id) + '" style="width:100%;border:0;background:none;text-align:left"><i class="fa-solid fa-trash"></i>Delete</button></li>';
+      tr.innerHTML =
+        '<td class="mono" style="color:var(--pp-stone-400)">' + (i + 1) + '</td>' +
+        '<td>' + esc(fmtDate(s.orderDate)) + '</td>' +
+        '<td>' + esc(fmtDate(s.dueDate)) + '</td>' +
+        '<td class="mono"><a href="' + esc(view) + '" style="color:inherit;text-decoration:none">' + esc(s.id) + '</a></td>' +
+        '<td>' + esc(custName) + '</td>' +
+        '<td>' + statusBadge(s) + '</td>' +
+        '<td style="white-space:nowrap;text-align:right">' +
+          '<details class="action-menu"><summary class="icon-btn" title="Actions"><i class="fa-solid fa-ellipsis-vertical"></i></summary>' +
+          '<ul class="dropdown-menu dropdown-menu-end">' +
+            '<li><a class="dropdown-item" href="' + esc(view) + '"><i class="fa-solid fa-eye"></i>View</a></li>' +
+            '<li><a class="dropdown-item" href="' + esc(editUrl) + '"><i class="fa-solid fa-pen"></i>Edit</a></li>' +
+            '<li><a class="dropdown-item" href="' + esc(msUrl) + '"><i class="fa-solid fa-dolly"></i>' + (ms ? 'Edit Material Supply' : 'Material Supply') + '</a></li>' +
+            deleteItem +
+          '</ul></details>' +
+        '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  function applyFilters() {
+    var q = (searchInput.value || '').trim().toLowerCase();
+    var status = statusFilter.value;
+    var from = dateFrom.value;
+    var to = dateTo.value;
+    var filtered = allOrders.filter(function (s) {
+      if (status && (s.status || '') !== status) return false;
+      var od = s.orderDate || '';
+      if (from && (!od || od < from)) return false;
+      if (to && (!od || od > to)) return false;
+      if (q) {
+        var hay = [s.id, custNames[s.customerId] || '', s.item || ''].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    pager.setData(filtered);
+  }
+
+  function load() {
+    Promise.all([
+      fetch(BASE + '/api/saleorders.php', { credentials: 'same-origin' }).then(function (r) { return r.json(); }),
+      fetch(BASE + '/api/customers.php', { credentials: 'same-origin' }).then(function (r) { return r.json(); }),
+      fetch(BASE + '/api/materialsupply.php', { credentials: 'same-origin' }).then(function (r) { return r.json(); })
+    ]).then(function (results) {
+      allOrders = results[0].saleOrders || [];
+      custNames = {};
+      (results[1].customers || []).forEach(function (c) { custNames[c.id] = c.name || ''; });
+      // One Material Supply entry per Sale Order (kept in sync by soId, see api/saleorders.php).
+      msBySo = {};
+      (results[2].materialSupplies || []).forEach(function (m) { if (m.soId && !msBySo[m.soId]) msBySo[m.soId] = m; });
+      applyFilters();
+    }).catch(function () { tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state">Could not load sale orders.</div></td></tr>'; });
+  }
+
+  [searchInput, statusFilter, dateFrom, dateTo].forEach(function (el) {
+    el.addEventListener('input', applyFilters);
+    el.addEventListener('change', applyFilters);
+  });
+
+  tbody.addEventListener('click', function (e) {
+    var btn = e.target.closest('.so-del');
+    if (!btn) return;
+    var msg = 'Are you sure you want to delete Sale Order ' + btn.dataset.id + '? This action cannot be undone.';
+    var confirmed = window.ppConfirm ? window.ppConfirm(msg, { title: 'Delete Sale Order ' + btn.dataset.id + '?', label: 'Delete' }) : Promise.resolve(confirm(msg));
+    confirmed.then(function (ok) {
+      if (!ok) return;
+      fetch(BASE + '/api/saleorders.php?id=' + encodeURIComponent(btn.dataset.id), {
+        method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf }
+      })
+        .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+        .then(function (res) { if (res.ok) load(); else alert(res.data.error || 'Could not delete sale order.'); })
+        .catch(function () { alert('Could not delete sale order.'); });
+    });
+  });
+
+  load();
+})();
+</script>
 <?php layout_end();

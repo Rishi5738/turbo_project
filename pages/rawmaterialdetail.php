@@ -19,6 +19,8 @@ $cs = $r['currentStock'] ?? 0;
 
 $poList = purchasing_material_po_history($co['id'], $r['id']);
 $receiptHistory = purchasing_material_receipt_history($co['id'], $r['id']);
+$poPg = paginate($poList, 10, 'po');
+$rcPg = paginate($receiptHistory, 10, 'rc');
 $incomingQty = purchasing_material_incoming_qty($co['id'], $r['id']);
 
 layout_start('rawmaterialdetail');
@@ -96,7 +98,7 @@ layout_start('rawmaterialdetail');
             <?php if (!$receiptHistory): ?>
             <tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No stock inward receipts logged for this material yet.</div></td></tr>
             <?php else: ?>
-            <?php foreach ($receiptHistory as $i => $rc): ?>
+            <?php foreach ($rcPg['rows'] as $i => $rc): $i += $rcPg['start']; ?>
             <tr>
               <td class="mono" style="text-align:center;color:var(--pp-stone-400)"><?= $i + 1 ?></td>
               <td class="mono" style="font-weight:600"><?= h($rc['id'] ?? '') ?></td>
@@ -113,6 +115,7 @@ layout_start('rawmaterialdetail');
             <?php endif; ?>
           </tbody>
         </table>
+        <?= $receiptHistory ? pager_html($rcPg) : '' ?>
       </div>
     </div>
 
@@ -144,7 +147,7 @@ layout_start('rawmaterialdetail');
             <?php if (!$poList): ?>
             <tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No purchase orders raised for this raw material yet.</div></td></tr>
             <?php else: ?>
-            <?php foreach ($poList as $i => $p):
+            <?php foreach ($poPg['rows'] as $i => $p): $i += $poPg['start'];
                 $st = $p['status'] ?? 'sent';
                 $badgeCls = ['received' => 'badge-green', 'partial' => 'badge-amber', 'sent' => 'badge-blue'][$st] ?? 'badge-stone';
             ?>
@@ -165,6 +168,7 @@ layout_start('rawmaterialdetail');
             <?php endif; ?>
           </tbody>
         </table>
+        <?= $poList ? pager_html($poPg) : '' ?>
       </div>
     </div>
 <?php layout_end();

@@ -335,6 +335,32 @@ function stages(): array {
     return setting_get('STAGES', ['Allocation', 'Cutting', 'Forging', 'Machining', 'Final Inspection', 'Dispatch']);
 }
 
+/** Whether a job card has genuinely dispatched real quantity via the "Finished Goods Stock -
+ *  Dispatch" skip shortcut (see includes/modules/production.php: production_dispatch_stock_reachable())
+ *  while its own currentStage pointer never actually advanced through the stages before Dispatch to
+ *  get there. Lives here, dependency-free, rather than in the production module itself, so every
+ *  module's own stage-track/stage-label rendering (production.php, sales.php, core.php) can honor it
+ *  without pulling in the full production module just for this one check. Canonical definition - the
+ *  production module's own production_jc_dispatched_via_skip() simply delegates to it. */
+function jc_dispatched_via_skip(array $jc): bool {
+    $allStages = stages();
+    $lastIdx = count($allStages) - 1;
+    if ((int)($jc['currentStage'] ?? 0) >= $lastIdx) return false;
+    $dispatched = 0.0;
+    foreach ($jc['stages']['Dispatch']['entries'] ?? [] as $e) $dispatched += (float)($e['qtyProduced'] ?? 0);
+    return $dispatched > 0;
+}
+
+/** The stage name to actually display for a job card - normally just its currentStage, but corrected
+ *  to 'Dispatch' once it's done, or has genuinely dispatched via the stock-skip shortcut
+ *  (jc_dispatched_via_skip()), so list/summary views don't keep showing a stage (e.g. "Allocation")
+ *  the job card never really needed to walk through. */
+function jc_display_stage_name(array $jc): string {
+    if ((($jc['stages']['Dispatch']['status'] ?? '') === 'done') || jc_dispatched_via_skip($jc)) return 'Dispatch';
+    $allStages = stages();
+    return $allStages[(int)($jc['currentStage'] ?? 0)] ?? '';
+}
+
 /* ---------- companies & users ---------- */
 
 function companies(): array {

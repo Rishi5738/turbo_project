@@ -14,13 +14,25 @@ if (!$jc) {
 $allStages = stages();
 $tabKeys = array_merge($allStages, ['ReadyForDispatch']);
 $unlockedTabs = production_unlocked_tabs($jc);
-$defaultTab = end($unlockedTabs) ?: $allStages[0];
+// Dispatch stays unlocked on every tab/view of this job card - not just the one render that jumped to
+// it - once the Finished Goods Stock shortcut actually makes it reachable (stock on hand, or already
+// dispatched that way): see production_dispatch_stock_reachable()/jc_dispatched_via_skip(). It's kept
+// out of production_unlocked_tabs() itself only to keep that function's own meaning (progress strictly
+// via currentStage) unambiguous for its other callers.
+if (!in_array('Dispatch', $unlockedTabs, true) && production_dispatch_stock_reachable($jc)) $unlockedTabs[] = 'Dispatch';
+// Default landing tab always follows the job card's own actual progress (currentStage), never the
+// stock-unlocked Dispatch tab added above - that shortcut makes Dispatch reachable/clickable, but
+// shouldn't hijack where a plain "open this job card" link (with no tab in the URL) lands; the user
+// still has to actually choose Dispatch (via its tab or the Finished Goods Stock badge) to land there.
+$stageIdx = max(0, min((int)($jc['currentStage'] ?? 0), count($allStages) - 1));
+$defaultTab = (($jc['stages'][end($allStages)]['status'] ?? '') === 'done') ? 'ReadyForDispatch' : $allStages[$stageIdx];
 $tab = is_post() ? post('tab') : get('tab');
 if (!in_array($tab, $tabKeys, true)) {
     $tab = $defaultTab;
 } elseif (!in_array($tab, $unlockedTabs, true)) {
-    // Requested stage hasn't been reached yet (currentStage not advanced that far) - bounce back to
-    // the furthest stage actually unlocked rather than letting a typed/forged URL skip ahead.
+    // Requested stage hasn't been reached yet (currentStage not advanced that far, and the Finished
+    // Goods Stock shortcut doesn't apply either) - bounce back to the furthest stage actually unlocked
+    // rather than letting a typed/forged URL skip ahead.
     flash_error('Complete the previous stage first to unlock ' . ($tab === 'ReadyForDispatch' ? 'Dispatched' : $tab) . '.');
     $tab = $defaultTab;
 }
@@ -43,7 +55,20 @@ if (is_post()) {
     $jc['stages'][$pStage]['entries'] = $jc['stages'][$pStage]['entries'] ?? [];
     $jc['stages'][$pStage]['status'] = $jc['stages'][$pStage]['status'] ?? 'pending';
 
-    if ($action === 'add_entry' || $action === 'update_entry') {
+    if ($action === 'unlock_dispatch_stock') {
+        // The "Finished Goods Stock - Dispatch" badge's own popup - deliberately unlocks the Dispatch
+        // tab for this job card (production_dispatch_stock_reachable()'s jc['dispatchStockUnlocked']
+        // flag) without navigating anywhere; re-checked server-side (production_dispatch_stock_available())
+        // so this can't be used to unlock Dispatch when stock doesn't actually cover the order.
+        if (production_dispatch_stock_available($jc)) {
+            $jc['dispatchStockUnlocked'] = true;
+            db_save('jobCards', $jc);
+            flash_success('Dispatch unlocked - open the Dispatch tab whenever you\'re ready.');
+        } else {
+            flash_error('Finished Goods Stock no longer covers the full remaining order - Dispatch stays locked.');
+        }
+        redirect($here($tab));
+    } elseif ($action === 'add_entry' || $action === 'update_entry') {
         $isUpdate = $action === 'update_entry';
         $idx = null;
         if ($isUpdate) {
@@ -56,12 +81,6 @@ if (is_post()) {
         $errs = production_entry_errors($pStage, production_stage_machines($pStage), $jc, $isUpdate ? post('entryId') : '');
         $base = $isUpdate ? $jc['stages'][$pStage]['entries'][$idx] : ['id' => uid('E'), 'date' => today()];
         $entry = production_entry_from_post($pStage, $base);
-        // QTY ALLOCATED is read-only in the UI; enforce that server-side too so it can never be tampered
-        // with via a raw POST - it always stays exactly what was already saved (on edit) or exactly the
-        // remaining unallocated quantity at the moment of adding a new entry.
-        if ($pStage === 'Allocation') {
-            $entry['qtyProduced'] = $isUpdate ? (float)($base['qtyProduced'] ?? 0) : production_allocation_remaining($jc, '');
-        }
         if ($errs) {
             foreach ($errs as $m) flash_error($m);
             $stickyEntry = $entry;
@@ -75,15 +94,24 @@ if (is_post()) {
                 if ($jc['stages'][$pStage]['status'] === 'pending') $jc['stages'][$pStage]['status'] = 'in-progress';
             }
             if (in_array($pStage, ['Final Inspection', 'Dispatch'], true)) production_set_jc_part_name($jc, $entry['partName'] ?? '');
-            // Machining output is finished stock the moment it's logged; Dispatch draws that same stock
-            // back down. Only the delta between the old and new qtyProduced is applied so editing an
-            // entry doesn't double-count it.
-            if ($pStage === 'Machining' || $pStage === 'Dispatch') {
-                $oldQty = $isUpdate ? (float)($base['qtyProduced'] ?? 0) : 0.0;
-                $newQty = (float)($entry['qtyProduced'] ?? 0);
+            // Keeps this entry's own REJECTED/REWORK quantities automatically mirrored into Scrap
+            // Management / Rework History - no separate "Send Rejected Qty to Scrap" / "Log Rework" step
+            // needed. Re-save the (mutated) entry back into its slot so the linked ids persist.
+            if ($pStage === 'Final Inspection') {
+                production_fi_sync_scrap_rework($jc, $entry);
+                $jc['stages'][$pStage]['entries'][$isUpdate ? $idx : array_key_last($jc['stages'][$pStage]['entries'])] = $entry;
+            }
+            // A piece becomes finished stock the moment it's confirmed PASSED at Final Inspection (not
+            // merely machined - rejected/rework pieces never hit stock); Dispatch draws that same stock
+            // back down. Only the delta between the old and new qty is applied so editing an entry
+            // doesn't double-count it.
+            if ($pStage === 'Final Inspection' || $pStage === 'Dispatch') {
+                $qtyField = $pStage === 'Final Inspection' ? 'qtyPassed' : 'qtyProduced';
+                $oldQty = $isUpdate ? (float)($base[$qtyField] ?? 0) : 0.0;
+                $newQty = (float)($entry[$qtyField] ?? 0);
                 $delta = round($newQty - $oldQty, 3);
                 $itemName = (string)($jc['item'] ?? '');
-                if ($pStage === 'Machining') {
+                if ($pStage === 'Final Inspection') {
                     if ($delta > 0) production_add_finished_stock($itemName, $delta);
                     elseif ($delta < 0) production_deduct_finished_stock($itemName, -$delta);
                 } else {
@@ -109,12 +137,15 @@ if (is_post()) {
         $remainingLabel = ['Allocation' => 'unallocated', 'Machining' => 'remaining', 'Final Inspection' => 'not yet passed', 'Dispatch' => 'still to dispatch'][$pStage] ?? null;
         if ($remainingLabel !== null) {
             $remaining = match ($pStage) {
-                'Allocation' => production_allocation_remaining($jc),
+                'Allocation' => production_allocation_required_remaining($jc),
                 'Machining' => production_machining_remaining($jc),
                 // Gated on Qty Passed (not Qty Checked) - inspecting/passing more than ordered is fine,
                 // but every ordered piece must actually have passed before moving on to Dispatch.
                 'Final Inspection' => production_fi_pass_remaining($jc),
-                'Dispatch' => production_dispatch_remaining($jc),
+                // The full ordered Qty must actually be dispatched - production_dispatch_remaining() is
+                // capped at what's currently available to ship and would wrongly read 0 (and let this
+                // stage complete) on a partial dispatch while the rest is still awaiting Final Inspection.
+                'Dispatch' => production_dispatch_order_remaining($jc),
             };
             if ($remaining > 0.0001) {
                 flash_error('Cannot complete ' . $pStage . ' yet - ' . purchasing_num($remaining) . ' Pcs ' . $remainingLabel . '. Log the remaining quantity first.');
@@ -134,15 +165,21 @@ if (is_post()) {
             flash_error('Entry not found (it may already be deleted)');
         } else {
             // Undo this entry's effect on Finished Goods stock, mirroring the add/update sync above.
-            $delQty = (float)($delEntry['qtyProduced'] ?? 0);
+            $delQty = $pStage === 'Final Inspection' ? (float)($delEntry['qtyPassed'] ?? 0) : (float)($delEntry['qtyProduced'] ?? 0);
             if ($delQty > 0) {
                 $itemName = (string)($jc['item'] ?? '');
-                if ($pStage === 'Machining') production_deduct_finished_stock($itemName, $delQty);
+                if ($pStage === 'Final Inspection') production_deduct_finished_stock($itemName, $delQty);
                 elseif ($pStage === 'Dispatch') {
                     production_add_finished_stock($itemName, $delQty);
                     // Give back the tools that entry's dispatch had consumed.
                     production_apply_tool_consumption($jc, db_find('saleOrders', $jc['soId'] ?? ''), -$delQty);
                 }
+            }
+            // Deleting a Final Inspection entry also removes whatever scrap/rework it had auto-generated
+            // from its own REJECTED/REWORK quantities (production_fi_sync_scrap_rework()).
+            if ($pStage === 'Final Inspection') {
+                if (!empty($delEntry['fiScrapId'])) db_delete('scrapEntries', $delEntry['fiScrapId']);
+                if (!empty($delEntry['fiReworkId'])) production_delete_rework($delEntry['fiReworkId']);
             }
             db_save('jobCards', $jc);
             flash_success('Entry deleted');
@@ -445,7 +482,6 @@ $so = db_find('saleOrders', $jc['soId'] ?? '');
 $cust = db_find('customers', ($jc['customerId'] ?? '') ?: ($so['customerId'] ?? ''));
 
 $pageHead = function () use ($jc, $cust, $here, $tab) {
-    $inspMatId = production_inspection_material_id_for($jc);
     ?>
     <div class="page-head">
       <div class="d-flex align-items-start gap-2">
@@ -457,7 +493,6 @@ $pageHead = function () use ($jc, $cust, $here, $tab) {
       </div>
       <div class="page-head-right">
         <a class="btn-soft" href="<?= h(url('reportToolLife')) ?>" style="text-decoration:none"><i class="fa-solid fa-hourglass-half me-1"></i>Tool Life Monitoring</a>
-        <a class="btn-soft" href="<?= h(url('reportInspection', $inspMatId ? ['inspMaterialId' => $inspMatId] : [])) ?>" style="text-decoration:none"><i class="fa-solid fa-clipboard-check me-1"></i>Inspection Sheet</a>
         <button type="button" class="btn-soft text-danger btn-delete-jc" data-id="<?= h($jc['id']) ?>" title="Delete Job Card"><i class="fa-solid fa-trash me-1"></i>Delete</button>
       </div>
     </div>
@@ -676,6 +711,11 @@ if ($viewId !== '') foreach ($entries as $e) if (($e['id'] ?? '') === $viewId) $
 if (($editId !== '' && !$editing) || ($viewId !== '' && !$viewing)) flash_error('Entry not found (it may have been deleted)');
 $formVals = $stickyEntry ?? $editing ?: [];
 if ($stickyEntry !== null && $editing) $editing = $stickyEntry;
+// Dispatch has nothing left to add once the full ordered Qty is already logged (production_dispatch_
+// remaining() would then read 0, which only ever blocks a new entry with a confusing "Enter 1 to 0 Pcs"
+// error) - show a plain "fully dispatched, mark complete" note and the Mark Stage Complete button instead
+// of a blank entry form nobody can actually submit.
+$dispatchFullyLogged = $stage === 'Dispatch' && !$editing && $statusVal !== 'done' && production_dispatch_order_remaining($jc) <= 0.0001;
 
 layout_start('jobcards');
 $pageHead();
@@ -686,7 +726,12 @@ $tabDefs['ReadyForDispatch'] = 'Dispatched';
 ?>
     <div class="card-pp">
     <div>
-      <?= production_stage_track($jc) ?>
+      <div class="d-flex align-items-start justify-content-between gap-3">
+        <div style="flex:1;min-width:0"><?= production_stage_track($jc, $tab === 'Dispatch' && production_dispatch_stock_reachable($jc)) ?></div>
+        <?php $finStockBadge = production_jc_finished_stock_badge($jc); if ($finStockBadge): ?>
+        <div style="margin-top:4px"><?= $finStockBadge ?></div>
+        <?php endif; ?>
+      </div>
       <div class="mt-3"><?= production_stage_tabs_html($tabDefs, $unlockedTabs, $tab) ?></div>
       <div id="jcTabContent">
     <?php if ($viewing) echo production_entry_view($viewing, $stage, $here($tab)); ?>
@@ -696,19 +741,25 @@ $tabDefs['ReadyForDispatch'] = 'Dispatched';
       <?php if ($editing): ?><input type="hidden" name="entryId" value="<?= h($editing['id']) ?>"><?php endif; ?>
       <div class="d-flex justify-content-between align-items-center mb-3">
         <h6 class="mb-0"><i class="fa-solid <?= $editing ? 'fa-pen' : 'fa-plus-circle' ?>"></i> <?= $editing ? 'Editing Entry — ' : 'Add Hourly Entry — ' ?><?= h($stageLabel) ?></h6>
-        <span class="badge-pp <?= $statusVal === 'done' ? 'badge-green' : ($statusVal === 'in-progress' ? 'badge-amber' : 'badge-stone') ?>"><?= h(strtoupper(str_replace('-', ' ', $statusVal))) ?></span>
+        <div class="d-flex align-items-center gap-2">
+          <span class="badge-pp badge-stone" title="Job Card's total ordered quantity">Total Qty: <?= h(purchasing_num((float)($jc['qty'] ?? 0))) ?> Pcs</span>
+          <span class="badge-pp <?= $statusVal === 'done' ? 'badge-green' : ($statusVal === 'in-progress' ? 'badge-amber' : 'badge-stone') ?>"><?= h(strtoupper(str_replace('-', ' ', $statusVal))) ?></span>
+        </div>
       </div>
+      <?php if ($dispatchFullyLogged): ?>
+      <div class="empty-state" style="padding:12px 0"><i class="fa-solid fa-circle-check" style="color:var(--pp-green-600, #16a34a)"></i> Full order quantity (<?= h(purchasing_num((float)($jc['qty'] ?? 0))) ?> Pcs) is already dispatched - click "Mark Stage Complete &amp; Move Next" below to finish this stage.</div>
+      <?php else: ?>
       <div class="row g-2"><?= production_entry_fields($stage, $machines, $formVals, $jc) ?></div>
+      <?php endif; ?>
       <div class="d-flex gap-2 mt-3 flex-wrap">
         <?php if ($editing): ?>
           <button class="btn btn-pp btn-sm" type="submit" name="action" value="update_entry"><i class="fa-solid fa-floppy-disk me-1"></i>Update Entry</button>
           <a class="btn-soft" href="<?= h($here($tab)) ?>" style="text-decoration:none"><i class="fa-solid fa-xmark me-1"></i>Cancel Edit</a>
         <?php else: ?>
-          <button class="btn btn-pp btn-sm" type="submit" name="action" value="add_entry"><i class="fa-solid fa-floppy-disk me-1"></i>Save Entry</button>
+          <?php if (!$dispatchFullyLogged): ?><button class="btn btn-pp btn-sm" type="submit" name="action" value="add_entry"><i class="fa-solid fa-floppy-disk me-1"></i>Save Entry</button><?php endif; ?>
           <?php if ($statusVal !== 'done'): ?><button class="btn-soft" type="submit" name="action" value="complete_stage"><i class="fa-solid fa-check me-1"></i>Mark Stage Complete &amp; Move Next</button><?php endif; ?>
-          <?php if ($stage !== 'Final Inspection'): ?><a class="btn-soft" href="<?= h($here($tab, ['action' => 'scrap', 'stage' => $stage])) ?>" style="text-decoration:none"><i class="fa-solid fa-trash-can me-1"></i>Log Scrap</a><?php endif; ?>
-          <?php if ($stage === 'Final Inspection'): ?><a class="btn-soft" href="<?= h($here($tab, ['action' => 'scrap_rejected'])) ?>" style="text-decoration:none"><i class="fa-solid fa-trash-can me-1"></i>Send Rejected Qty to Scrap</a><?php endif; ?>
-          <a class="btn-soft" href="<?= h($here($tab, ['action' => 'rework', 'stage' => $stage])) ?>" style="text-decoration:none"><i class="fa-solid fa-arrows-rotate me-1"></i>Log Rework</a>
+          <?php if ($stage !== 'Final Inspection' && $stage !== 'Allocation' && count($entries) > 0): ?><a class="btn-soft" href="<?= h($here($tab, ['action' => 'scrap', 'stage' => $stage])) ?>" style="text-decoration:none"><i class="fa-solid fa-trash-can me-1"></i>Log Scrap</a><?php endif; ?>
+          <?php if ($stage !== 'Final Inspection' && $stage !== 'Allocation' && count($entries) > 0): ?><a class="btn-soft" href="<?= h($here($tab, ['action' => 'rework', 'stage' => $stage])) ?>" style="text-decoration:none"><i class="fa-solid fa-arrows-rotate me-1"></i>Log Rework</a><?php endif; ?>
           <a class="btn-soft" href="<?= h($here($tab, ['miForm' => 'new'])) ?>" style="text-decoration:none"><i class="fa-solid fa-dolly me-1"></i>Issue Material</a>
         <?php endif; ?>
       </div>
@@ -797,7 +848,7 @@ $tabDefs['ReadyForDispatch'] = 'Dispatched';
         <h6 class="mb-0"><i class="fa-solid fa-clipboard-check"></i> Finished Goods — Hourly Inspection Log</h6>
         <div class="d-flex gap-2">
           <?php if ($rows): ?><button class="btn-soft" type="submit" form="fgHoursForm"><i class="fa-solid fa-floppy-disk me-1"></i>Save Hourly Values</button><?php endif; ?>
-          <a class="btn-soft" href="<?= h($here($tab, ['export' => 'fglog'])) ?>" target="_blank" style="text-decoration:none"><i class="fa-solid fa-print me-1"></i>Print Log Sheet</a>
+          <a class="btn-soft" href="<?= h($here($tab, ['export' => 'fglog'])) ?>" style="text-decoration:none"><i class="fa-solid fa-download me-1" style="color:var(--pp-red)"></i>Log Sheet PDF</a>
           <a class="btn-soft" href="<?= h($here($tab, ['fgForm' => 'new'])) ?>" style="text-decoration:none"><i class="fa-solid fa-plus me-1"></i>Add Parameter</a>
         </div>
       </div>
@@ -846,9 +897,9 @@ $tabDefs['ReadyForDispatch'] = 'Dispatched';
 
     <!-- Delete Confirmation Modal Popup -->
     <div id="deleteJcModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px)">
-      <div class="card-pp" style="max-width:440px;width:92%;margin:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border-radius:12px;padding:24px;background:#fff;border:1px solid var(--pp-stone-200);animation:jcPopIn .18s ease-out">
+      <div class="card-pp" style="max-width:440px;width:92%;margin:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border-radius:12px;padding:24px;background:var(--pp-card);border:1px solid var(--pp-stone-200);animation:jcPopIn .18s ease-out">
         <div class="d-flex align-items-center justify-content-between mb-3 pb-2" style="border-bottom:1px solid var(--pp-stone-200)">
-          <h5 style="margin:0;font-size:16.5px;font-weight:700;color:var(--pp-stone-900)"><i class="fa-solid fa-triangle-exclamation text-danger me-2"></i>Delete Job Card</h5>
+          <h5 style="margin:0;font-size:16.5px;font-weight:700;color:#1C1917"><i class="fa-solid fa-triangle-exclamation text-danger me-2"></i>Delete Job Card</h5>
           <button type="button" onclick="closeJcDeleteModal()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--pp-stone-400);line-height:1">&times;</button>
         </div>
         <form method="post" action="<?= h(url('jobcards')) ?>">
@@ -866,6 +917,22 @@ $tabDefs['ReadyForDispatch'] = 'Dispatched';
             <button type="submit" class="btn btn-danger" style="background:#dc2626;border-color:#dc2626;color:#fff"><i class="fa-solid fa-trash me-1"></i>Delete Job Card</button>
           </div>
         </form>
+      </div>
+    </div>
+    <!-- Finished Goods Stock -> Dispatch quantity confirm popup (production_jc_finished_stock_badge()) -->
+    <div id="jcDispatchQtyModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.6);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px)">
+      <div class="card-pp" style="max-width:420px;width:92%;margin:auto;box-shadow:0 20px 40px rgba(0,0,0,0.25);border-radius:12px;padding:24px;background:var(--pp-card);border:1px solid var(--pp-stone-200);animation:jcPopIn .18s ease-out">
+        <div class="d-flex align-items-center justify-content-between mb-3 pb-2" style="border-bottom:1px solid var(--pp-stone-200)">
+          <h5 style="margin:0;font-size:16.5px;font-weight:700;color:#1C1917"><i class="fa-solid fa-circle-check me-2" style="color:var(--pp-green)"></i>Unlock Dispatch?</h5>
+          <button type="button" onclick="closeJcDispatchQtyModal()" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--pp-stone-400);line-height:1">&times;</button>
+        </div>
+        <p style="font-size:14px;color:var(--pp-stone-700);margin-bottom:20px">
+          Up to <b id="jcDqQty" class="text-dark"></b> Pcs of <b id="jcDqItem" class="text-dark"></b> is available in Finished Goods Stock. Unlock the Dispatch tab now? You'll stay here - open the Dispatch tab yourself whenever you're ready.
+        </p>
+        <div class="d-flex justify-content-end gap-2">
+          <button type="button" class="btn btn-soft" onclick="closeJcDispatchQtyModal()">Cancel</button>
+          <button type="button" id="jcDqGo" class="btn" style="background:var(--pp-green);border-color:var(--pp-green);color:#fff"><i class="fa-solid fa-unlock me-1"></i>Unlock Dispatch</button>
+        </div>
       </div>
     </div>
     <style>
@@ -920,5 +987,40 @@ $tabDefs['ReadyForDispatch'] = 'Dispatched';
           f.submit();
         });
       });
+
+      // "Finished Goods Stock - Dispatch (N pcs)" badge (production_jc_finished_stock_badge()) - this
+      // popup only appears while Dispatch is NOT yet unlocked (stock covers the order, but the user
+      // hasn't deliberately unlocked it - see production_dispatch_stock_reachable()). Clicking "OK"
+      // submits the 'unlock_dispatch_stock' POST action - this actually unlocks Dispatch for every tab/
+      // view of this job card from now on - and redirects right back to the SAME tab (stays on
+      // Allocation, say), never jumping to Dispatch itself. "Cancel"/X just closes without unlocking.
+      (function () {
+        var modal = document.getElementById('jcDispatchQtyModal'), qtyEl = document.getElementById('jcDqQty'),
+            itemEl = document.getElementById('jcDqItem'), goBtn = document.getElementById('jcDqGo');
+        window.closeJcDispatchQtyModal = function () { if (modal) modal.style.display = 'none'; };
+        document.addEventListener('click', function (e) {
+          var link = e.target.closest('[data-jc-dispatch-confirm]');
+          if (!link || !modal) return;
+          e.preventDefault();
+          qtyEl.textContent = link.dataset.jcDispatchQty;
+          itemEl.textContent = link.dataset.jcDispatchItem;
+          modal.style.display = 'flex';
+        });
+        modal.addEventListener('click', function (e) { if (e.target === modal) closeJcDispatchQtyModal(); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && modal.style.display !== 'none') closeJcDispatchQtyModal(); });
+        goBtn.addEventListener('click', function () {
+          var f = document.createElement('form');
+          f.method = 'post';
+          f.action = <?= json_encode(url('jobcarddetail')) ?>;
+          f.style.display = 'none';
+          var add = function (n, v) { var i = document.createElement('input'); i.type = 'hidden'; i.name = n; i.value = v; f.appendChild(i); };
+          add('csrf', <?= json_encode(csrf_token()) ?>);
+          add('action', 'unlock_dispatch_stock');
+          add('id', <?= json_encode($jc['id']) ?>);
+          add('tab', <?= json_encode($tab) ?>);
+          document.body.appendChild(f);
+          f.submit();
+        });
+      })();
     </script>
 <?php layout_end();

@@ -18,7 +18,8 @@ if (is_post()) {
         $by = trim((string)post('receivedBy'));
         try {
             $res = purchasing_po_receive_goods($po['id'], $quantities, $date, $inv, $remarks, $by);
-            flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . ' Kg | Remaining Quantity: ' . purchasing_num($res['pendingQty']) . ' Kg.');
+            $poUnitMsg = purchasing_po_unit($po) ?: 'Kg';
+            flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . ' ' . $poUnitMsg . ' | Remaining Quantity: ' . purchasing_num($res['pendingQty']) . ' ' . $poUnitMsg . '.');
             // Land on GRN - Goods Receipts (not back on this list) so the freshly logged receipt is
             // immediately visible, same record the Receive Goods modal above just created.
             redirect(url('grn', ['tab' => 'grn', 'source' => 'po']));
@@ -32,7 +33,7 @@ if (is_post()) {
         try {
             $res = purchasing_po_apply_received($po);
             if ($res) {
-                flash_success('Stored to Inventory: ' . purchasing_num($res['receivedQty']) . ' Kg added to stock.');
+                flash_success('Stored to Inventory: ' . purchasing_num($res['receivedQty']) . ' ' . (purchasing_po_unit($po) ?: 'Kg') . ' added to stock.');
             } else {
                 flash_error('Nothing to store for ' . $po['id'] . ' yet - log a received quantity with Receive Goods first.');
             }
@@ -48,7 +49,10 @@ if (is_post()) {
             if (!$materialIds) throw new InvalidArgumentException('Select at least one item to store.');
             $res = purchasing_po_apply_received_for_materials($po, $materialIds);
             if ($res) {
-                flash_success('Stored to Inventory: ' . purchasing_num($res['receivedQty']) . ' Kg added to stock.');
+                $selUnits = [];
+                foreach ($materialIds as $selMid) { $selM = purchasing_company_material($selMid); $selUnits[(string)($selM['unit'] ?? 'Kg')] = true; }
+                $selUnit = count($selUnits) === 1 ? array_key_first($selUnits) : 'Kg';
+                flash_success('Stored to Inventory: ' . purchasing_num($res['receivedQty']) . ' ' . $selUnit . ' added to stock.');
             } else {
                 flash_error('Nothing to store for the selected item(s) - they may already be stocked.');
             }
@@ -62,8 +66,9 @@ if (is_post()) {
         $debitQty = post_num('debitQty');
         $debitRemarks = trim((string)post('debitRemarks'));
         $remainingQty = purchasing_po_pending_qty($po);
+        $debitUnit = purchasing_po_unit($po) ?: 'Kg';
         if ($debitQty > $remainingQty + 0.0001) {
-            flash_error('Qty to be Debited (' . purchasing_num($debitQty) . ' Kg) cannot exceed the Remaining Qty (' . purchasing_num($remainingQty) . ' Kg) for ' . $po['id'] . '.');
+            flash_error('Qty to be Debited (' . purchasing_num($debitQty) . ' ' . $debitUnit . ') cannot exceed the Remaining Qty (' . purchasing_num($remainingQty) . ' ' . $debitUnit . ') for ' . $po['id'] . '.');
             redirect(url('purchaseorders'));
         }
         // Sum this PO's own returns for the debit amount, same live figure shown in the confirmation
@@ -82,9 +87,9 @@ if (is_post()) {
         }
         $balanceAmount = $totalAmount - $paidAmount;
         $dnId = null;
-        db_tx(function () use ($po, $co, $debitQty, $debitRemarks, $debitAmountTotal, $totalAmount, $paidAmount, $balanceAmount, &$dnId) {
+        db_tx(function () use ($po, $co, $debitQty, $debitUnit, $debitRemarks, $debitAmountTotal, $totalAmount, $paidAmount, $balanceAmount, &$dnId) {
             do { $dnId = 'DN-' . $co['code'] . '-' . purchasing_pad(counter_next('dn')); } while (db_find('debitNotes', $dnId));
-            $reason = 'PO ' . $po['id'] . ' closed - Qty debited: ' . purchasing_num($debitQty) . ' Kg';
+            $reason = 'PO ' . $po['id'] . ' closed - Qty debited: ' . purchasing_num($debitQty) . ' ' . $debitUnit;
             if ($debitRemarks !== '') $reason .= ' - ' . $debitRemarks;
             db_save('debitNotes', [
                 'id' => $dnId, 'companyId' => $co['id'], 'vendorId' => $po['vendorId'] ?? '', 'poId' => $po['id'],
@@ -96,17 +101,10 @@ if (is_post()) {
             db_save('purchaseOrders', $po);
         });
         flash_success('Debit note ' . $dnId . ' created and purchase order ' . $po['id'] . ' closed.');
-        redirect(url('returns', ['q' => $po['id'], 'dn' => 'with']) . '#debitNotesIssued');
+        redirect(url('debitnotedetail', ['id' => $dnId]));
     }
-    if ($action === 'delete_confirmed') {
-        $po = purchasing_require('purchaseOrders', post('id'), 'purchaseorders', 'Purchase order');
-        db_tx(function () use ($po) {
-            purchasing_po_reverse_received($po);
-            db_delete('purchaseOrders', $po['id']);
-        });
-        flash_success('Purchase order deleted');
-        redirect(url('purchaseorders'));
-    }
+    // Delete is handled client-side via DELETE api/purchaseorders.php (also syncs vendor outstanding
+    // and removes the advance ledger entry, which this page's own handler used to skip).
 }
 
 $all = db_scoped('purchaseOrders');
@@ -126,6 +124,8 @@ $soNoDisplay = function (string $refNo) use ($soCustomerNames): string {
 };
 
 if (get('export') === 'csv') {
+    $exportMaterialUnits = [];
+    foreach (db_scoped('rawMaterials') as $mForExport) $exportMaterialUnits[(string)$mForExport['id']] = $mForExport['unit'] ?? 'Kg';
     // One row per line item (matching the order form's Line Items table). Order-level fields
     // (PO No., Vendor, dates, totals, etc.) are shown only on that order's first line row and
     // left blank on the rest, so they're not repeated for every material of a multi-item PO.
@@ -160,6 +160,7 @@ if (get('export') === 'csv') {
             $taxable = round($qty * $rate, 2);
             $rows[] = array_merge($first ? $orderFields : $blankOrderFields, [
                 $l['item'] ?? '',
+                $exportMaterialUnits[$materialId] ?? 'Kg',
                 $qty,
                 $recvQty,
                 $pendQty,
@@ -171,13 +172,15 @@ if (get('export') === 'csv') {
         }
     }
     csv_download($co['code'] . '_PurchaseOrders.csv', [
-        'PO No.', 'SO No. / Customer', 'Vendor', 'Item / Material', 'Ordered Qty (Kg)', 'Received Qty (Kg)', 'Pending Qty (Kg)',
-        'Rate (₹/Kg)', 'GST %', 'Line Taxable Amount (₹)', 'Order Subtotal (₹)', 'Order Total Amount (₹)',
+        'PO No.', 'SO No. / Customer', 'Vendor', 'Item / Material', 'Unit', 'Ordered Qty', 'Received Qty', 'Pending Qty',
+        'Rate (₹)', 'GST %', 'Line Taxable Amount (₹)', 'Order Subtotal (₹)', 'Order Total Amount (₹)',
         'Order Date', 'Expected Date', 'Status', 'Payment Terms', 'Reference No.',
         'Other References', 'Dispatched Through', 'Destination', 'Terms & Conditions'
     ], $rows);
 }
 if (get('export') === 'print') {
+    $exportMaterialUnits = [];
+    foreach (db_scoped('rawMaterials') as $mForExport) $exportMaterialUnits[(string)$mForExport['id']] = $mForExport['unit'] ?? 'Kg';
     // One row per line item (matching the on-screen table's "+N more" line items), instead of
     // collapsing every material into one comma-joined "Item" cell with a single blended Qty - the
     // PO-level fields (#, dates, PO No., SO No., Vendor, Status) are shown only on that PO's first
@@ -196,8 +199,9 @@ if (get('export') === 'print') {
             $materialId = (string)($l['materialId'] ?? '');
             $ordered = purchasing_num((float)($l['qty'] ?? 0));
             $recvQ = purchasing_num(purchasing_po_line_received_qty($p, $materialId));
+            $puUnit = $exportMaterialUnits[$materialId] ?? 'Kg';
             $rows[] = array_merge($first ? $leadFields : $blankLeadFields, [
-                h($l['item'] ?? '-'), h($ordered . ' / ' . $recvQ . ' Kg')
+                h($l['item'] ?? '-'), h($ordered . ' / ' . $recvQ . ' ' . $puUnit)
             ], $first ? $trailFields : $blankTrailFields);
             $first = false;
         }
@@ -214,27 +218,6 @@ $todayIso = today();
 $vendorNames = [];
 foreach (db_scoped('vendors') as $v) $vendorNames[$v['id']] = $v['name'] ?? '';
 asort($vendorNames, SORT_NATURAL | SORT_FLAG_CASE);
-$badgeCls = ['received' => 'badge-green', 'partial' => 'badge-amber', 'sent' => 'badge-blue', 'closed' => 'badge-stone'];
-
-// ---- Search + Status + Vendor + Order Date filter ----
-$q = trim((string)get('q', ''));
-$status = (string)get('status', '');
-$vendorFilter = (string)get('vendor', '');
-$dateFrom = (string)get('orderFrom', '');
-$dateTo = (string)get('orderTo', '');
-$filtered = array_values(array_filter($all, function ($p) use ($q, $status, $vendorFilter, $dateFrom, $dateTo, $vendorNames) {
-    if ($status !== '' && ($p['status'] ?? 'sent') !== $status) return false;
-    if ($vendorFilter !== '' && ($p['vendorId'] ?? '') !== $vendorFilter) return false;
-    $od = (string)($p['orderDate'] ?? '');
-    if ($dateFrom !== '' && ($od === '' || $od < $dateFrom)) return false;
-    if ($dateTo !== '' && ($od === '' || $od > $dateTo)) return false;
-    if ($q === '') return true;
-    $needle = mb_strtolower($q);
-    $hay = mb_strtolower(($p['id'] ?? '') . ' ' . ($vendorNames[$p['vendorId'] ?? ''] ?? '') . ' ' . ($p['item'] ?? ''));
-    return str_contains($hay, $needle);
-}));
-
-$pg = paginate($filtered, 10);
 ?>
     <div class="page-head">
       <div><h3>Purchase Orders</h3><div class="desc"><?= h($co['name']) ?> &middot; raw material purchase from vendors</div></div>
@@ -244,153 +227,57 @@ $pg = paginate($filtered, 10);
       </div>
     </div>
 
-    <?= filter_bar_html('Search by PO No., vendor or item…', [
-        ['param' => 'status', 'label' => 'Status', 'options' => ['' => 'All Status', 'sent' => 'Sent', 'partial' => 'Partial', 'received' => 'Received', 'closed' => 'Closed']],
-        ['param' => 'vendor', 'label' => 'Vendor', 'options' => ['' => 'All Vendors'] + $vendorNames],
-    ], 'q', [], [
-        ['param' => 'order', 'label' => 'Order Date'],
-    ]) ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="poSearch" class="list-search-box" placeholder="Search by PO No., vendor or item…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:160px"><label>Status</label>
+        <select class="form-select form-select-sm" id="poStatusFilter">
+          <option value="">All Status</option>
+          <option value="partial">Partial</option>
+          <option value="received">Received</option>
+          <option value="completed">Completed</option>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:180px"><label>Vendor</label>
+        <select class="form-select form-select-sm" id="poVendorFilter">
+          <option value="">All Vendors</option>
+          <?php foreach ($vendorNames as $vid => $vname): ?><option value="<?= h($vid) ?>"><?= h($vname) ?></option><?php endforeach; ?>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:140px"><label>Order Date From</label><input type="date" class="form-control form-control-sm" id="poDateFrom"></div>
+      <div class="list-filter-field" style="min-width:140px"><label>Order Date To</label><input type="date" class="form-control form-control-sm" id="poDateTo"></div>
+    </div></div>
 
     <div class="card-pp card-flush">
       <div class="table-responsive" id="poTableWrap">
       <table class="pp-table" style="min-width:1400px">
         <thead><tr><th style="width:4%">S.No</th><th>Order Date</th><th>Expected Date</th><th>PO No.</th><th>SO No. / Customer</th><th>Vendor</th><th>Item</th><th>Qty (Ordered / Received)</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
-        <tbody id="poTbody">
-        <?php foreach ($pg['rows'] as $i => $p):
-            $detail = url('purchaseorderdetail', ['id' => $p['id'], 'detailBackView' => 'purchaseorders']);
-            $editUrl = url('purchaseorderform', ['id' => $p['id']]);
-            $returnUrl = url('returnform', ['poId' => $p['id']]);
-            $receiptUrl = url('purchaseorderdetail', ['id' => $p['id'], 'export' => 'receipt']);
-            $vendorName = $vendorNames[$p['vendorId'] ?? ''] ?? '-';
-            $ordered = (float)($p['qty'] ?? 0);
-            $received = purchasing_po_received_qty($p);
-            $pending = max(0, $ordered - $received);
-            // Live-derived, same as $received/$pending above, instead of trusting the separately-cached
-            // status field - various receive/store/return actions don't always keep it perfectly synced
-            // (see purchasing_po_received_qty()), which used to leave "Receive Goods" visible on a PO
-            // that had nothing left to receive, or hidden on one that genuinely still did.
-            $st = ($p['status'] ?? '') === 'closed' ? 'closed' : ($pending <= 0.0001 && $received > 0 ? 'received' : ($received > 0 ? 'partial' : ($p['status'] ?? 'sent')));
-            $overdue = !empty($p['expectedDate']) && $st !== 'received' && $p['expectedDate'] < $todayIso;
-            $unstocked = purchasing_po_unstocked_qty($p);
-            // "Debit" confirmation modal: sum this PO's own returns/debit notes (returns carry poId
-            // directly) so the popup always shows live figures, never a cached total.
-            $poReturnsForRow = db_where('returns', 'poId', $p['id']);
-            $returnedQtyForRow = 0.0;
-            $debitAmountForRow = 0.0;
-            $debitNoteIdsForRow = [];
-            foreach ($poReturnsForRow as $pr) {
-                $returnedQtyForRow += (float)($pr['qty'] ?? 0);
-                $debitAmountForRow += (float)($pr['debitAmount'] ?? 0);
-                if (!empty($pr['debitNoteId'])) $debitNoteIdsForRow[] = (string)$pr['debitNoteId'];
-            }
-            $debitNoteIdsForRow = array_values(array_unique($debitNoteIdsForRow));
-            // Total Amount / Paid Amount / Balance Amount for the Debit confirmation popup: Paid Amount
-            // is the sum of every debit note already issued against this PO (via db_find, not trusted
-            // from the returns rows' own cached debitAmount, since a debit note can be edited after
-            // issue); Balance Amount is simply what's left of the PO's own grand total.
-            $totalAmountForRow = (float)($p['grandTotal'] ?? 0);
-            $paidAmountForRow = 0.0;
-            foreach ($debitNoteIdsForRow as $dnIdForRow) {
-                $dnForRow = db_find('debitNotes', $dnIdForRow);
-                if ($dnForRow) $paidAmountForRow += (float)($dnForRow['amount'] ?? 0);
-            }
-            $balanceAmountForRow = $totalAmountForRow - $paidAmountForRow;
-            // Each line item's own remaining pending (its own qty minus what's been received against
-            // its own material on this PO) - drives the per-item Receive Goods modal below, so items
-            // are never blended into one combined quantity.
-            $poLinesForRow = purchasing_po_lines($p);
-            $lineData = [];
-            foreach ($poLinesForRow as $line) {
-                $lineMaterialId = (string)($line['materialId'] ?? '');
-                $lineOrdered = (float)($line['qty'] ?? 0);
-                $lineReceived = purchasing_po_line_received_qty($p, $lineMaterialId);
-                $linePending = max(0, round($lineOrdered - $lineReceived, 3));
-                $lineUnstocked = purchasing_po_line_unstocked_qty($p, $lineMaterialId);
-                $lineData[] = ['materialId' => $lineMaterialId, 'item' => (string)($line['item'] ?? ''), 'pending' => $linePending, 'received' => $lineReceived, 'ordered' => $lineOrdered, 'unstocked' => $lineUnstocked];
-            }
-            // "Store Inventory" modal: one checkbox per item actually pending storage, so the user can
-            // leave some out instead of always pushing every unstocked line at once.
-            $storeLines = array_values(array_filter($lineData, fn($ld) => $ld['unstocked'] > 0));
-        ?>
-          <?php
-            // One <tr> per PO line item (Item / Qty columns), with the PO-level columns (S.No, dates,
-            // PO No, Vendor, Status, Actions) rowspan'd across the group - matches the grouped
-            // Item / Qty (Ordered / Received) / Status layout, with a divider between each PO's group.
-            // Beyond the first 2 items, the rest are only ever added to the DOM (by JS, on "+N more")
-            // rather than rendered hidden - a rowspan'd cell over a display:none row renders inconsistently
-            // across browsers and breaks the table's layout for every group after it.
-            $rowCount = max(1, count($poLinesForRow));
-            $visibleRowCount = min($rowCount, 2);
-            $extraLines = array_slice($poLinesForRow, 2);
-            $extraLineData = array_slice($lineData, 2);
-            $extraRowsJson = [];
-            foreach ($extraLines as $xi => $xline) {
-                $xld = $extraLineData[$xi] ?? null;
-                $extraRowsJson[] = ['item' => (string)($xline['item'] ?? '-'), 'ordered' => $xld['ordered'] ?? 0, 'received' => $xld['received'] ?? 0];
-            }
-          ?>
-          <?php for ($li = 0; $li < $visibleRowCount; $li++): $line = $poLinesForRow[$li] ?? null; $ld = $lineData[$li] ?? null; ?>
-          <tr data-href="<?= h($detail) ?>" data-po-group="<?= h($p['id']) ?>" class="<?= $overdue ? 'overdue-row ' : '' ?><?= $li === 0 ? 'po-group-start' : 'po-group-cont' ?>">
-            <?php if ($li === 0): ?>
-            <td class="mono" style="color:var(--pp-stone-400)" rowspan="<?= $visibleRowCount ?>"><?= $pg['start'] + $i + 1 ?></td>
-            <td rowspan="<?= $visibleRowCount ?>"><?= h(!empty($p['orderDate']) ? fmt_date($p['orderDate']) : '') ?></td>
-            <td rowspan="<?= $visibleRowCount ?>"><div class="date-stack"><span><?= !empty($p['expectedDate']) ? h(fmt_date($p['expectedDate'])) : '-' ?></span><?php if ($overdue): ?><span class="badge-pp badge-overdue">OVERDUE</span><?php endif; ?></div></td>
-            <td class="mono" rowspan="<?= $visibleRowCount ?>"><a href="<?= h($detail) ?>" style="color:inherit;text-decoration:none"><?= h($p['id']) ?></a></td>
-            <?php $soDisplay = $soNoDisplay((string)($p['referenceNo'] ?? '')); ?>
-            <td class="mono" rowspan="<?= $visibleRowCount ?>"><?= h($soDisplay !== '' ? $soDisplay : '-') ?></td>
-            <td rowspan="<?= $visibleRowCount ?>"><span style="font-weight:600"><?= h($vendorName) ?></span><?php if (!empty($p['isOutsource'])): ?> <span class="badge-pp badge-purple ms-1">OUTSOURCE</span><?php endif; ?></td>
-            <?php endif; ?>
-            <td><?= h((string)($line['item'] ?? '-')) ?><?php if ($li === $visibleRowCount - 1 && $extraRowsJson): ?> <button type="button" class="badge-pp badge-stone po-more-toggle" data-po-group="<?= h($p['id']) ?>" data-lines="<?= h(json_encode($extraRowsJson)) ?>">+<?= count($extraRowsJson) ?> more</button><?php endif; ?></td>
-            <td class="mono"><?php if ($ld): ?><span class="qty-ordered-recv"><span class="qor-ordered"><?= h(purchasing_num($ld['ordered'])) ?> Kg</span><span class="qor-sep">/</span><span class="qor-recv" style="color:<?= $ld['received'] > 0 ? 'var(--pp-green-dark,#15803d)' : 'inherit' ?>;font-weight:600">Recv: <?= h(purchasing_num($ld['received'])) ?> Kg</span></span><?php else: ?>-<?php endif; ?></td>
-            <?php if ($li === 0): ?>
-            <td rowspan="<?= $visibleRowCount ?>"><span class="badge-pp <?= h($badgeCls[$st] ?? 'badge-stone') ?>"><?= h(strtoupper($st)) ?></span></td>
-            <td style="white-space:nowrap;text-align:right" rowspan="<?= $visibleRowCount ?>">
-              <?= action_menu([
-                  ['label' => 'View', 'icon' => 'fa-eye', 'href' => $detail],
-                  ['label' => 'Edit', 'icon' => 'fa-pen', 'href' => $editUrl],
-                  ['label' => 'Receipt', 'icon' => 'fa-receipt', 'href' => $receiptUrl, 'target' => '_blank'],
-                  ($st !== 'received' && $st !== 'closed') ? ['label' => 'Receive Goods', 'icon' => 'fa-truck-ramp-box', 'href' => '#', 'class' => 'po-inward', 'data' => ['id' => $p['id'], 'vendor' => $vendorName, 'lines' => json_encode($lineData)]] : null,
-                  ($st !== 'closed' && $received >= 1 && $pending > 0.0001) ? ['label' => 'Debit', 'icon' => 'fa-file-invoice', 'href' => '#', 'class' => 'po-debit', 'data' => [
-                      'id' => $p['id'], 'vendor' => $vendorName,
-                      'pending' => purchasing_num($pending), 'pendingraw' => $pending,
-                      'amount' => inr($debitAmountForRow),
-                      'totalraw' => $totalAmountForRow, 'paidraw' => $paidAmountForRow,
-                      'dncount' => count($debitNoteIdsForRow), 'dnids' => implode(', ', $debitNoteIdsForRow),
-                  ]] : null,
-                  ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => url('purchaseorders'), 'fields' => ['action' => 'delete_confirmed', 'id' => $p['id']], 'confirm' => 'Are you sure you want to delete this purchase order (' . $p['id'] . ')?', 'confirmTitle' => 'Delete Purchase Order?', 'confirmLabel' => 'Delete', 'danger' => true],
-              ]) ?>
-            </td>
-            <?php endif; ?>
-          </tr>
-          <?php endfor; ?>
-        <?php endforeach; ?>
-        <?php if (!$pg['rows']): ?>
-          <tr><td colspan="10"><?= empty_state($q !== '' || $status !== '' || $vendorFilter !== '' ? 'No purchase orders match your search' : 'No purchase orders yet') ?></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="poTbody"><tr><td colspan="10"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
       </table>
       </div>
-      <?= $filtered ? pager_html($pg) : '' ?>
+      <div id="poPager"></div>
     </div>
     <!-- Receive Goods Modal -->
     <div id="receivePoModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:#fff;">
+      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:var(--pp-card);">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0;font-weight:700;display:flex;align-items:center;gap:8px;">
             <i class="fa-solid fa-truck-ramp-box" style="color:var(--pp-blue)"></i> Receive Goods / Inward Stock
           </h5>
           <button type="button" class="icon-btn" id="closeReceiveModalBtn" style="border:0;background:none;font-size:16px;cursor:pointer;">&times;</button>
         </div>
-        <div id="modalPoSummary" style="background:var(--pp-stone-50,#f8fafc);border:1px solid var(--pp-stone-200,#e2e8f0);border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;line-height:1.6;">
-          <div><b>PO No:</b> <span id="modalPoId" class="mono" style="font-weight:700"></span></div>
-          <div><b>Vendor:</b> <span id="modalPoVendor"></span></div>
+        <div id="modalPoSummary" style="background:#1A1A1A;border:1px solid #303030;border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;line-height:1.6;color:#fff;">
+          <div><b>PO No:</b> <span id="modalPoId" class="mono" style="font-weight:700;color:#fff"></span></div>
+          <div><b>Vendor:</b> <span id="modalPoVendor" style="color:#fff"></span></div>
         </div>
         <form method="post" action="<?= h(url('purchaseorders')) ?>" id="receivePoForm">
           <?= csrf_field() ?>
           <input type="hidden" name="action" value="receive_goods">
           <input type="hidden" name="id" id="modalInputPoId" value="">
           <div class="mb-3">
-            <label class="form-label" style="font-weight:600;font-size:12px;">QUANTITY RECEIVED (Kg) — per item *</label>
+            <label class="form-label" style="font-weight:600;font-size:12px;">QUANTITY RECEIVED — per item *</label>
             <div id="modalLinesBody"></div>
             <div style="font-size:11px;color:var(--pp-stone-500);margin-top:3px;">Each item's received quantity is recorded separately against its own material. Stock in Inventory is updated when you later click Store Inventory.</div>
           </div>
@@ -423,7 +310,7 @@ $pg = paginate($filtered, 10);
     </div>
     <!-- Store Inventory Modal -->
     <div id="storePoModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-      <div class="card-pp" style="max-width:460px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:#fff;">
+      <div class="card-pp" style="max-width:460px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:var(--pp-card);">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0;font-weight:700;display:flex;align-items:center;gap:8px;">
             <i class="fa-solid fa-circle-check" style="color:var(--pp-green)"></i> Store to Inventory?
@@ -447,7 +334,7 @@ $pg = paginate($filtered, 10);
     </div>
     <!-- Debit Confirmation Modal -->
     <div id="debitConfirmModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-      <div class="card-pp" style="max-width:620px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:#fff;">
+      <div class="card-pp" style="max-width:620px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:var(--pp-card);">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0;font-weight:700;display:flex;align-items:center;gap:8px;">
             <i class="fa-solid fa-file-invoice" style="color:var(--pp-blue)"></i> Confirm Debit Note Closure
@@ -457,7 +344,7 @@ $pg = paginate($filtered, 10);
         <div id="debitModalSummary" style="background:var(--pp-stone-50,#f8fafc);border:1px solid var(--pp-stone-200,#e2e8f0);border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:13px;line-height:2;">
           <div><b>PO No:</b> <span id="debitModalPoId" class="mono" style="font-weight:700"></span></div>
           <div><b>Vendor:</b> <span id="debitModalVendor"></span></div>
-          <div><b>Remaining Qty:</b> <span id="debitModalPending" class="mono"></span> Kg</div>
+          <div><b>Remaining Qty:</b> <span id="debitModalPending" class="mono"></span> <span id="debitModalPendingUnit">Kg</span></div>
           <div><b>Qty Amount (Debit):</b> <span id="debitModalAmount" class="mono"></span></div>
           <div><b>Existing Debit Note(s):</b> <span id="debitModalDnIds" class="mono"></span></div>
         </div>
@@ -467,7 +354,7 @@ $pg = paginate($filtered, 10);
           <input type="hidden" name="action" value="close_debit_notes">
           <input type="hidden" name="id" id="debitModalInputPoId" value="">
           <div class="mb-3">
-            <label class="form-label" style="font-weight:600;font-size:12px;">QTY TO BE DEBITED (Kg) *</label>
+            <label class="form-label" style="font-weight:600;font-size:12px;">QTY TO BE DEBITED (<span id="debitModalQtyUnit">Kg</span>) *</label>
             <input type="number" step="any" min="0" class="form-control" name="debitQty" id="debitModalQtyInput" required>
             <div style="font-size:11px;color:var(--pp-stone-500);margin-top:3px;">Pre-filled with the Remaining Qty - adjust if the vendor is being debited (and the deal closed) for a different quantity, e.g. material not received or damaged again and again.</div>
             <div id="debitModalQtyError" style="display:none;font-size:12px;color:var(--pp-red,#dc2626);margin-top:4px;font-weight:600;"></div>
@@ -499,7 +386,150 @@ $pg = paginate($filtered, 10);
     </div>
 <script>
 (function () {
+  var BASE = window.APP_BASE_URL || '';
+  var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('poTbody');
+  var pager = ppClientPaginate(document.getElementById('poPager'), function (pageItems, start) { render(pageItems, start); }, { perPage: 10 });
+  var allPOs = [];
+  var searchInput = document.getElementById('poSearch');
+  var statusFilter = document.getElementById('poStatusFilter');
+  var vendorFilter = document.getElementById('poVendorFilter');
+  var dateFrom = document.getElementById('poDateFrom');
+  var dateTo = document.getElementById('poDateTo');
+  var badgeCls = { completed: 'badge-green', received: 'badge-blue', partial: 'badge-amber', sent: 'badge-blue', closed: 'badge-stone' };
+  var todayIso = new Date().toISOString().slice(0, 10);
+
+  function pnum(n) { n = Math.round((Number(n) || 0) * 1000) / 1000; return String(n); }
+  function inr(n) { return '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN'); }
+  function fmtDate(d) {
+    if (!d) return '';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '';
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+
+  function buildRow(p, idx, start) {
+    var detail = BASE + '/pages/purchaseorderdetail.php?id=' + encodeURIComponent(p.id) + '&detailBackView=purchaseorders';
+    var editUrl = BASE + '/pages/purchaseorderform.php?id=' + encodeURIComponent(p.id);
+    var receiptUrl = BASE + '/pages/purchaseorderdetail.php?id=' + encodeURIComponent(p.id) + '&export=receipt';
+    var vendorName = p.vendorName || '-';
+    var received = Number(p.receivedQty) || 0, pending = Number(p.pendingQty) || 0;
+    var st = p.liveStatus || 'sent';
+    var overdue = !!p.expectedDate && st !== 'received' && st !== 'completed' && p.expectedDate < todayIso;
+    var lineData = p.lineData || [];
+    var rowCount = Math.max(1, lineData.length);
+    var visibleRowCount = Math.min(rowCount, 2);
+    var extraLines = lineData.slice(2).map(function (ld) { return { item: ld.item || '-', ordered: pnum(ld.ordered), received: pnum(ld.received), unit: ld.unit || 'Kg' }; });
+    var soDisplay = p.soNoDisplay || '';
+    var html = '';
+    for (var li = 0; li < visibleRowCount; li++) {
+      var ld = lineData[li] || null;
+      var cls = (overdue ? 'overdue-row ' : '') + (li === 0 ? 'po-group-start' : 'po-group-cont');
+      html += '<tr data-href="' + escapeHtml(detail) + '" data-po-group="' + escapeHtml(p.id) + '" class="' + cls + '">';
+      if (li === 0) {
+        html += '<td class="mono" style="color:var(--pp-stone-400)" rowspan="' + visibleRowCount + '">' + (start + idx + 1) + '</td>';
+        html += '<td rowspan="' + visibleRowCount + '">' + (p.orderDate ? escapeHtml(fmtDate(p.orderDate)) : '') + '</td>';
+        html += '<td rowspan="' + visibleRowCount + '"><div class="date-stack"><span>' + (p.expectedDate ? escapeHtml(fmtDate(p.expectedDate)) : '-') + '</span>' + (overdue ? '<span class="badge-pp badge-overdue">OVERDUE</span>' : '') + '</div></td>';
+        html += '<td class="mono" rowspan="' + visibleRowCount + '"><a href="' + escapeHtml(detail) + '" style="color:inherit;text-decoration:none">' + escapeHtml(p.id) + '</a></td>';
+        html += '<td class="mono" rowspan="' + visibleRowCount + '">' + escapeHtml(soDisplay !== '' ? soDisplay : '-') + '</td>';
+        html += '<td rowspan="' + visibleRowCount + '"><span style="font-weight:600">' + escapeHtml(vendorName) + '</span>' + (p.isOutsource ? ' <span class="badge-pp badge-purple ms-1">OUTSOURCE</span>' : '') + '</td>';
+      }
+      var itemLabel = ld ? (ld.item || '-') : '-';
+      var moreBtn = '';
+      if (li === visibleRowCount - 1 && extraLines.length) {
+        moreBtn = ' <button type="button" class="badge-pp badge-stone po-more-toggle" data-po-group="' + escapeHtml(p.id) + '" data-lines=\'' + escapeHtml(JSON.stringify(extraLines)) + '\'>+' + extraLines.length + ' more</button>';
+      }
+      html += '<td>' + escapeHtml(itemLabel) + moreBtn + '</td>';
+      if (ld) {
+        var recvColor = (Number(ld.received) || 0) > 0 ? 'var(--pp-green-dark,#15803d)' : 'inherit';
+        html += '<td class="mono"><span class="qty-ordered-recv"><span class="qor-ordered">' + escapeHtml(pnum(ld.ordered)) + ' ' + escapeHtml(ld.unit || 'Kg') + '</span><span class="qor-sep">/</span><span class="qor-recv" style="color:' + recvColor + ';font-weight:600">Recv: ' + escapeHtml(pnum(ld.received)) + ' ' + escapeHtml(ld.unit || 'Kg') + '</span></span></td>';
+      } else {
+        html += '<td class="mono">-</td>';
+      }
+      if (li === 0) {
+        html += '<td rowspan="' + visibleRowCount + '"><span class="badge-pp ' + (badgeCls[st] || 'badge-stone') + '">' + escapeHtml(st.toUpperCase()) + '</span></td>';
+        var items = '';
+        items += '<li><a class="dropdown-item" href="' + escapeHtml(detail) + '"><i class="fa-solid fa-eye"></i>View</a></li>';
+        items += '<li><a class="dropdown-item" href="' + escapeHtml(editUrl) + '"><i class="fa-solid fa-pen"></i>Edit</a></li>';
+        items += '<li><a class="dropdown-item" href="' + escapeHtml(receiptUrl) + '" target="_blank"><i class="fa-solid fa-receipt"></i>Receipt</a></li>';
+        if (st !== 'received' && st !== 'completed' && st !== 'closed') {
+          items += '<li><button type="button" class="dropdown-item po-inward" data-id="' + escapeHtml(p.id) + '" data-vendor="' + escapeHtml(vendorName) + '" data-lines=\'' + escapeHtml(JSON.stringify(lineData)) + '\'><i class="fa-solid fa-truck-ramp-box"></i>Receive Goods</button></li>';
+        }
+        if (st !== 'closed' && received >= 1 && pending > 0.0001) {
+          var debitAmount = Number(p.debitAmount) || 0, totalraw = Number(p.grandTotal) || 0, paidraw = Number(p.debitPaidAmount) || 0;
+          var dnids = (p.debitNoteIds || []).join(', ');
+          items += '<li><button type="button" class="dropdown-item po-debit" data-id="' + escapeHtml(p.id) + '" data-vendor="' + escapeHtml(vendorName) + '" data-pending="' + escapeHtml(pnum(pending)) + '" data-pendingraw="' + pending + '" data-unit="' + escapeHtml(p.unit || 'Kg') + '" data-amount="' + escapeHtml(inr(debitAmount)) + '" data-totalraw="' + totalraw + '" data-paidraw="' + paidraw + '" data-dncount="' + (p.debitNoteIds || []).length + '" data-dnids="' + escapeHtml(dnids || '-') + '"><i class="fa-solid fa-file-invoice"></i>Debit</button></li>';
+        }
+        items += '<li><button type="button" class="dropdown-item text-danger po-delete" data-id="' + escapeHtml(p.id) + '"><i class="fa-solid fa-trash"></i>Delete</button></li>';
+        html += '<td style="white-space:nowrap;text-align:right" rowspan="' + visibleRowCount + '"><details class="action-menu"><summary class="icon-btn" title="Actions"><i class="fa-solid fa-ellipsis-vertical"></i></summary><ul class="dropdown-menu dropdown-menu-end">' + items + '</ul></details></td>';
+      }
+      html += '</tr>';
+    }
+    return html;
+  }
+
+  function render(list, start) {
+    if (!list.length) {
+      var msg = allPOs.length ? 'No purchase orders match your search' : 'No purchase orders yet';
+      tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state">' + msg + '</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (p, idx) { return buildRow(p, idx, start); }).join('');
+  }
+
+  function applyFilters() {
+    var q = (searchInput.value || '').trim().toLowerCase();
+    var status = statusFilter.value;
+    var vendor = vendorFilter.value;
+    var from = dateFrom.value;
+    var to = dateTo.value;
+    var filtered = allPOs.filter(function (p) {
+      if (status && (p.liveStatus || '') !== status) return false;
+      if (vendor && (p.vendorId || '') !== vendor) return false;
+      var od = p.orderDate || '';
+      if (from && (!od || od < from)) return false;
+      if (to && (!od || od > to)) return false;
+      if (q) {
+        var hay = ((p.id || '') + ' ' + (p.vendorName || '') + ' ' + (p.item || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    pager.setData(filtered);
+  }
+
+  function load() {
+    fetch(BASE + '/api/purchaseorders.php', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { allPOs = data.purchaseOrders || []; applyFilters(); })
+      .catch(function () { tbody.innerHTML = '<tr><td colspan="10"><div class="empty-state">Could not load purchase orders.</div></td></tr>'; });
+  }
+
+  [searchInput, statusFilter, vendorFilter, dateFrom, dateTo].forEach(function (el) {
+    el.addEventListener('input', applyFilters);
+    el.addEventListener('change', applyFilters);
+  });
+
+  tbody.addEventListener('click', function (e) {
+    var btn = e.target.closest('.po-delete');
+    if (!btn) return;
+    var id = btn.dataset.id;
+    var msg = 'Are you sure you want to delete this purchase order (' + id + ')? This cannot be undone.';
+    var confirmed = window.ppConfirm ? window.ppConfirm(msg, { title: 'Delete Purchase Order?', label: 'Delete' }) : Promise.resolve(confirm(msg));
+    confirmed.then(function (ok) {
+      if (!ok) return;
+      fetch(BASE + '/api/purchaseorders.php?id=' + encodeURIComponent(id), {
+        method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf }
+      })
+        .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+        .then(function (res) { if (res.ok) load(); else alert(res.data.error || 'Could not delete purchase order.'); })
+        .catch(function () { alert('Could not delete purchase order.'); });
+    });
+  });
+
+  load();
+
   var modal = document.getElementById('receivePoModal');
   var modalPoId = document.getElementById('modalPoId');
   var modalPoVendor = document.getElementById('modalPoVendor');
@@ -547,7 +577,7 @@ $pg = paginate($filtered, 10);
       tr.dataset.href = startRow.dataset.href || '';
       var recvColor = (parseFloat(l.received) || 0) > 0 ? 'var(--pp-green-dark,#15803d)' : 'inherit';
       tr.innerHTML = '<td>' + escapeHtml(l.item) + '</td>' +
-        '<td class="mono"><span class="qty-ordered-recv"><span class="qor-ordered">' + escapeHtml(l.ordered) + ' Kg</span><span class="qor-sep">/</span><span class="qor-recv" style="color:' + recvColor + ';font-weight:600">Recv: ' + escapeHtml(l.received) + ' Kg</span></span></td>';
+        '<td class="mono"><span class="qty-ordered-recv"><span class="qor-ordered">' + escapeHtml(l.ordered) + ' ' + escapeHtml(l.unit || 'Kg') + '</span><span class="qor-sep">/</span><span class="qor-recv" style="color:' + recvColor + ';font-weight:600">Recv: ' + escapeHtml(l.received) + ' ' + escapeHtml(l.unit || 'Kg') + '</span></span></td>';
       afterRow.insertAdjacentElement('afterend', tr);
       afterRow = tr;
       lastItemCell = tr.firstElementChild;
@@ -565,8 +595,8 @@ $pg = paginate($filtered, 10);
     modalInputPoId.value = id;
     modalLinesBody.innerHTML = lines.filter(function (l) { return l.pending > 0; }).map(function (l, idx) {
       return '<div style="border:1px solid var(--pp-stone-200,#e2e8f0);border-radius:6px;padding:8px 10px;margin-top:' + (idx > 0 ? '8px' : '0') + '">' +
-        '<div style="font-size:12px;font-weight:600;margin-bottom:4px">' + escapeHtml(l.item) + '</div>' +
-        '<div style="font-size:11px;color:var(--pp-stone-500);margin-bottom:6px">Received so far: <span class="mono" style="color:var(--pp-green-dark,#15803d);font-weight:700">' + l.received + '</span> Kg &nbsp;|&nbsp; Remaining pending: <span class="mono" style="color:var(--pp-blue);font-weight:700">' + l.pending + '</span> Kg</div>' +
+        '<div style="font-size:12px;font-weight:600;margin-bottom:4px">' + escapeHtml(l.item) + ' (' + escapeHtml(l.unit || 'Kg') + ')</div>' +
+        '<div style="font-size:11px;color:var(--pp-stone-500);margin-bottom:6px">Received so far: <span class="mono" style="color:var(--pp-green-dark,#15803d);font-weight:700">' + l.received + '</span> ' + escapeHtml(l.unit || 'Kg') + ' &nbsp;|&nbsp; Remaining pending: <span class="mono" style="color:var(--pp-blue);font-weight:700">' + l.pending + '</span> ' + escapeHtml(l.unit || 'Kg') + '</div>' +
         '<input type="number" step="any" min="0" max="' + l.pending + '" class="form-control" name="recvQty[' + escapeHtml(l.materialId) + ']" value="' + l.pending + '" placeholder="0">' +
         '</div>';
     }).join('') || '<div style="font-size:12px;color:var(--pp-stone-500)">Nothing left to receive on this purchase order.</div>';
@@ -615,7 +645,7 @@ $pg = paginate($filtered, 10);
     storeModalLinesBody.innerHTML = lines.map(function (l, idx) {
       return '<label style="display:flex;align-items:center;gap:8px;border:1px solid var(--pp-stone-200,#e2e8f0);border-radius:6px;padding:8px 10px;margin-top:' + (idx > 0 ? '8px' : '0') + ';cursor:pointer">' +
         '<input type="checkbox" name="materialIds[]" value="' + escapeHtml(l.materialId) + '" checked>' +
-        '<span style="font-size:12.5px"><span style="font-weight:600">' + escapeHtml(l.item) + '</span>: <span class="mono" style="color:var(--pp-green-dark,#15803d);font-weight:700">' + l.unstocked + '</span> Kg</span>' +
+        '<span style="font-size:12.5px"><span style="font-weight:600">' + escapeHtml(l.item) + '</span>: <span class="mono" style="color:var(--pp-green-dark,#15803d);font-weight:700">' + l.unstocked + '</span> ' + escapeHtml(l.unit || 'Kg') + '</span>' +
         '</label>';
     }).join('') || '<div style="font-size:12px;color:var(--pp-stone-500)">Nothing left to store for this purchase order.</div>';
     storeModal.style.display = 'flex';
@@ -658,9 +688,12 @@ $pg = paginate($filtered, 10);
     document.getElementById('debitModalPoId').textContent = data.id || '';
     document.getElementById('debitModalVendor').textContent = data.vendor || '';
     document.getElementById('debitModalPending').textContent = data.pending || '0';
+    document.getElementById('debitModalPendingUnit').textContent = data.unit || 'Kg';
+    document.getElementById('debitModalQtyUnit').textContent = data.unit || 'Kg';
+    document.getElementById('debitModalQtyInput').dataset.unit = data.unit || 'Kg';
     document.getElementById('debitModalAmount').textContent = data.amount || '';
     document.getElementById('debitModalDnIds').textContent = data.dnids || '-';
-    document.getElementById('debitModalNote').textContent = 'Clicking OK will create a new debit note for the vendor, close this purchase order (Receive Goods / Debit will then be hidden for it), and open Returns / Debit Note -> Debit Notes Issued.';
+    document.getElementById('debitModalNote').textContent = 'Clicking OK will create a new debit note for the vendor, close this purchase order (Receive Goods / Debit will then be hidden for it), and open the new debit note.';
     debitModalInputPoId.value = data.id || '';
     var qtyInput = document.getElementById('debitModalQtyInput');
     var maxQty = parseFloat(data.pendingraw || '0') || 0;
@@ -688,8 +721,9 @@ $pg = paginate($filtered, 10);
     var qtyInput = document.getElementById('debitModalQtyInput');
     var maxQty = parseFloat(qtyInput.dataset.maxQty || '0') || 0;
     var val = parseFloat(qtyInput.value) || 0;
+    var unit = qtyInput.dataset.unit || 'Kg';
     if (val > maxQty + 0.0001) {
-      debitQtyError.textContent = 'Qty to be Debited (' + val + ' Kg) cannot exceed the Remaining Qty (' + maxQty + ' Kg).';
+      debitQtyError.textContent = 'Qty to be Debited (' + val + ' ' + unit + ') cannot exceed the Remaining Qty (' + maxQty + ' ' + unit + ').';
       debitQtyError.style.display = 'block';
       return true;
     }

@@ -26,26 +26,6 @@ if (get('export') === 'print') {
 }
 
 layout_start('rework');
-
-// ---- Search + Status + Date filter ----
-$q = trim((string)get('q', ''));
-$status = (string)get('status', '');
-$dateFrom = (string)get('reworkFrom', '');
-$dateTo = (string)get('reworkTo', '');
-$filtered = array_values(array_filter($all, function ($r) use ($q, $status, $dateFrom, $dateTo) {
-    $isAdded = !empty($r['addedToProduction']);
-    if ($status === 'added' && !$isAdded) return false;
-    if ($status === 'in-progress' && $isAdded) return false;
-    $rd = (string)($r['date'] ?? '');
-    if ($dateFrom !== '' && ($rd === '' || $rd < $dateFrom)) return false;
-    if ($dateTo !== '' && ($rd === '' || $rd > $dateTo)) return false;
-    if ($q === '') return true;
-    $needle = mb_strtolower($q);
-    $hay = mb_strtolower(($r['jobCardId'] ?? '') . ' ' . ($r['customerName'] ?? '') . ' ' . ($r['productName'] ?? '') . ' ' . ($r['partName'] ?? ''));
-    return str_contains($hay, $needle);
-}));
-
-$p = paginate($filtered, 10);
 ?>
     <div class="page-head"><div><h3>Rework History</h3><div class="desc"><?= h($co['name']) ?> &middot; rejected pieces sent back for correction</div></div>
       <div class="page-head-right">
@@ -54,11 +34,21 @@ $p = paginate($filtered, 10);
       </div>
     </div>
 
-    <?= filter_bar_html('Search by job card, customer, product or part…', [
-        ['param' => 'status', 'label' => 'Status', 'options' => ['' => 'All Status', 'in-progress' => 'In Progress', 'added' => 'Added to Production']],
-    ], 'q', [], [
-        ['param' => 'rework', 'label' => 'Rework Date'],
-    ]) ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="rwSearch" class="list-search-box" placeholder="Search by job card, customer, product or part…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:180px"><label>Status</label>
+        <select class="form-select form-select-sm" id="rwStatusFilter">
+          <option value="">All Status</option>
+          <option value="in-progress">In Progress</option>
+          <option value="added">Added to Production</option>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:140px"><label>Rework Date From</label><input type="date" class="form-control form-control-sm" id="rwDateFrom"></div>
+      <div class="list-filter-field" style="min-width:140px"><label>Rework Date To</label><input type="date" class="form-control form-control-sm" id="rwDateTo"></div>
+    </div></div>
 
     <div class="card-pp card-flush has-table">
       <div class="table-responsive">
@@ -80,39 +70,126 @@ $p = paginate($filtered, 10);
               <th style="min-width:155px;text-align:right;white-space:nowrap;">Production Status</th>
             </tr>
           </thead>
-          <tbody>
-          <?php foreach ($p['rows'] as $i => $r): ?>
-            <tr>
-              <td class="mono" style="text-align:center;color:var(--pp-stone-400)"><?= $p['start'] + $i + 1 ?></td>
-              <td style="white-space:nowrap"><?= h(fmt_date($r['date'] ?? '')) ?></td>
-              <td class="mono" style="white-space:nowrap"><?= h($r['jobCardId'] ?? '') ?></td>
-              <td style="max-width:100px;word-break:break-word"><?= h(($r['customerName'] ?? '') ?: '-') ?></td>
-              <td style="max-width:110px;word-break:break-word"><?= h(($r['productName'] ?? '') ?: '-') ?></td>
-              <td class="mono" style="white-space:nowrap"><?= h(($r['drawingNumber'] ?? '') ?: '-') ?></td>
-              <td style="max-width:105px;word-break:break-word"><?= h(($r['partName'] ?? '') ?: '-') ?></td>
-              <td style="white-space:nowrap"><?= h($r['stage'] ?? '') ?></td>
-              <td class="mono" style="text-align:right;white-space:nowrap"><?= h($r['qty'] ?? 0) ?></td>
-              <td style="max-width:85px;word-break:break-word"><?= h($r['reason'] ?? '') ?></td>
-              <td style="max-width:85px;word-break:break-word"><?= h($r['action'] ?? '') ?></td>
-              <td style="max-width:80px;word-break:break-word"><?= h($r['reworkedBy'] ?? '') ?></td>
-              <td style="white-space:nowrap;text-align:right;min-width:155px">
-                <?php if (!empty($r['addedToProduction'])): ?>
-                  <span class="badge-pp badge-green" title="Added to production on <?= h(fmt_date($r['completionDate'] ?? '')) ?>">
-                    <i class="fa-solid fa-check-double me-1"></i><?= h($r['recoveredQty'] ?? 0) ?> pcs added<?= !empty($r['scrappedQty']) ? ', ' . h($r['scrappedQty']) . ' scrapped' : '' ?>
-                  </span>
-                <?php else: ?>
-                  <span class="badge-pp badge-amber me-1"><?= h(strtoupper($r['status'] ?? 'in-progress')) ?></span>
-                  <a class="icon-btn" style="text-decoration:none" title="Complete &amp; Add Recovered Qty to Production" href="<?= h(url('completereworkform', ['reworkCompleteId' => $r['id']])) ?>"><i class="fa-solid fa-arrow-turn-up"></i></a>
-                <?php endif; ?>
-              </td>
-            </tr>
-          <?php endforeach; ?>
-          <?php if (!$p['rows']): ?>
-            <tr><td colspan="13"><?= empty_state($q !== '' || $status !== '' ? 'No rework entries match your search' : 'No rework entries', 'fa-check-circle') ?></td></tr>
-          <?php endif; ?>
-          </tbody>
+          <tbody id="rwTbody"><tr><td colspan="13"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
         </table>
       </div>
-      <?= $filtered ? pager_html($p) : '' ?>
+      <div id="rwPager"></div>
     </div>
+<script>
+(function () {
+  var BASE = window.APP_BASE_URL || '';
+  var tbody = document.getElementById('rwTbody');
+  var pager = ppClientPaginate(document.getElementById('rwPager'), function (pageItems, start) { render(pageItems, start); }, { perPage: 10 });
+  var allEntries = [];
+  var searchInput = document.getElementById('rwSearch');
+  var statusFilter = document.getElementById('rwStatusFilter');
+  var dateFrom = document.getElementById('rwDateFrom');
+  var dateTo = document.getElementById('rwDateTo');
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+  function fmtDate(d) {
+    if (!d) return '';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '';
+    var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+  function indianNum(n) { return (Number(n) || 0).toLocaleString('en-IN'); }
+
+  // Mirrors includes/modules/production.php's production_rework_progress() exactly.
+  function reworkProgress(r) {
+    var qty = Number(r.qty) || 0;
+    var completions = r.completions || [];
+    if (!completions.length && ((Number(r.recoveredQty) || 0) > 0 || (Number(r.scrappedQty) || 0) > 0)) {
+      completions = [{ id: 'legacy', date: r.completionDate || r.date, recoveredQty: Number(r.recoveredQty) || 0, scrappedQty: Number(r.scrappedQty) || 0, notes: r.completionNotes || '', fiEntryId: '' }];
+    }
+    var doneQty = 0;
+    completions.forEach(function (c) { doneQty += (Number(c.recoveredQty) || 0) + (Number(c.scrappedQty) || 0); });
+    return { completions: completions, doneQty: Math.round(doneQty * 1000) / 1000, remainingQty: Math.max(0, Math.round((qty - doneQty) * 1000) / 1000) };
+  }
+
+  function render(list, start) {
+    if (!list.length) {
+      var msg = allEntries.length ? 'No rework entries match your search' : 'No rework entries';
+      tbody.innerHTML = '<tr><td colspan="13"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>' + msg + '</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    list.forEach(function (r, i) {
+      i += start;
+      var progress = reworkProgress(r);
+      var statusCell;
+      if (r.addedToProduction) {
+        statusCell = '<span class="badge-pp badge-green" title="Added to production on ' + esc(fmtDate(r.completionDate)) + '">' +
+          '<i class="fa-solid fa-check-double me-1"></i>' + esc(r.recoveredQty || 0) + ' pcs added' + (r.scrappedQty ? ', ' + esc(r.scrappedQty) + ' scrapped' : '') + '</span>';
+      } else {
+        var completeUrl = BASE + '/pages/completereworkform.php?reworkCompleteId=' + encodeURIComponent(r.id);
+        statusCell = '<span class="badge-pp badge-amber me-1">' + esc((r.status || 'in-progress').toUpperCase()) +
+          (progress.doneQty > 0 ? ' &middot; ' + esc(indianNum(progress.doneQty)) + '/' + esc(indianNum(r.qty || 0)) + ' done' : '') + '</span>' +
+          '<a class="icon-btn" style="text-decoration:none" title="Complete &amp; Add Recovered Qty to Production" href="' + esc(completeUrl) + '"><i class="fa-solid fa-arrow-turn-up"></i></a>';
+      }
+      if (progress.completions.length === 1) {
+        var only = progress.completions[0];
+        var editUrl = BASE + '/pages/editcompletereworkform.php?reworkEditId=' + encodeURIComponent(r.id) + '&batchId=' + encodeURIComponent(only.id || '');
+        statusCell += '<a class="icon-btn" style="text-decoration:none" title="Edit Complete Rework" href="' + esc(editUrl) + '"><i class="fa-solid fa-pen"></i></a>';
+      } else if (progress.completions.length > 1) {
+        var items = progress.completions.map(function (batch, bi) {
+          var u = BASE + '/pages/editcompletereworkform.php?reworkEditId=' + encodeURIComponent(r.id) + '&batchId=' + encodeURIComponent(batch.id || '');
+          var pcs = (Number(batch.recoveredQty) || 0) + (Number(batch.scrappedQty) || 0);
+          return '<li><a class="dropdown-item" href="' + esc(u) + '"><i class="fa-solid fa-pen"></i>Batch ' + (bi + 1) + ' &middot; ' + esc(fmtDate(batch.date)) + ' &middot; ' + esc(pcs) + ' pcs</a></li>';
+        }).join('');
+        statusCell += '<details class="action-menu"><summary class="icon-btn" title="Edit Complete Rework - choose a batch" style="gap:2px"><i class="fa-solid fa-pen"></i><i class="fa-solid fa-caret-down" style="font-size:9px"></i></summary>' +
+          '<ul class="dropdown-menu dropdown-menu-end"><li class="dropdown-header" style="padding:4px 12px;font-size:10.5px;text-transform:uppercase;letter-spacing:.3px;color:var(--pp-stone-400)">Edit which batch?</li>' + items + '</ul></details>';
+      }
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td class="mono" style="text-align:center;color:var(--pp-stone-400)">' + (i + 1) + '</td>' +
+        '<td style="white-space:nowrap">' + esc(fmtDate(r.date)) + '</td>' +
+        '<td class="mono" style="white-space:nowrap">' + esc(r.jobCardId || '') + '</td>' +
+        '<td style="max-width:100px;word-break:break-word">' + esc(r.customerName || '-') + '</td>' +
+        '<td style="max-width:110px;word-break:break-word">' + esc(r.productName || '-') + '</td>' +
+        '<td class="mono" style="white-space:nowrap">' + esc(r.drawingNumber || '-') + '</td>' +
+        '<td style="max-width:105px;word-break:break-word">' + esc(r.partName || '-') + '</td>' +
+        '<td style="white-space:nowrap">' + esc(r.stage || '') + '</td>' +
+        '<td class="mono" style="text-align:right;white-space:nowrap">' + esc(r.qty || 0) + '</td>' +
+        '<td style="max-width:85px;word-break:break-word">' + esc(r.reason || '') + '</td>' +
+        '<td style="max-width:85px;word-break:break-word">' + esc(r.action || '') + '</td>' +
+        '<td style="max-width:80px;word-break:break-word">' + esc(r.reworkedBy || '') + '</td>' +
+        '<td style="white-space:nowrap;text-align:right;min-width:155px">' + statusCell + '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  function applyFilters() {
+    var q = (searchInput.value || '').trim().toLowerCase();
+    var status = statusFilter.value;
+    var from = dateFrom.value;
+    var to = dateTo.value;
+    var filtered = allEntries.filter(function (r) {
+      var isAdded = !!r.addedToProduction;
+      if (status === 'added' && !isAdded) return false;
+      if (status === 'in-progress' && isAdded) return false;
+      var rd = r.date || '';
+      if (from && (!rd || rd < from)) return false;
+      if (to && (!rd || rd > to)) return false;
+      if (q) {
+        var hay = [r.jobCardId, r.customerName, r.productName, r.partName].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    pager.setData(filtered);
+  }
+
+  fetch(BASE + '/api/rework.php', { credentials: 'same-origin' })
+    .then(function (r) { return r.json(); })
+    .then(function (data) { allEntries = data.reworkEntries || []; applyFilters(); })
+    .catch(function () { tbody.innerHTML = '<tr><td colspan="13"><div class="empty-state">Could not load rework entries.</div></td></tr>'; });
+
+  [searchInput, statusFilter, dateFrom, dateTo].forEach(function (el) {
+    el.addEventListener('input', applyFilters);
+    el.addEventListener('change', applyFilters);
+  });
+})();
+</script>
 <?php layout_end();

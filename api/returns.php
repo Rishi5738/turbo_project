@@ -8,8 +8,8 @@
  *                      reason) or a legacy single-item payload (materialId/qty/amount/reason at the
  *                      top level). One return + linked debit note is created per item, atomically.
  * PUT    ?id=<id>  -> update a single return (editing is always one record), mirrors returnform.php
- * DELETE ?id=<id>  -> delete, mirrors pages/returns.php's delete_return_confirmed exactly
- *                      (deletes the linked debit note in the same transaction)
+ * DELETE ?id=<id>  -> delete (reverses the return's own Recv/stock deduction and deletes the
+ *                      linked debit note + journal entries in the same transaction)
  */
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/modules/purchasing.php';
@@ -38,9 +38,11 @@ function returns_api_find(string $id): ?array {
     return $rec;
 }
 
-/** Vendor display name attached for the list/detail view (mirrors pages/returns.php's use of purchasing_vendor_name()). */
+/** Vendor name + unit attached for the list/detail view (mirrors pages/returns.php's $vendorNames/$materialUnitsForReturns lookups). */
 function returns_api_with_vendor(array $r): array {
     $r['vendorName'] = purchasing_vendor_name($r['vendorId'] ?? '');
+    $mat = !empty($r['materialId']) ? db_find('rawMaterials', $r['materialId']) : null;
+    $r['unit'] = $mat['unit'] ?? 'Kg';
     return $r;
 }
 
@@ -89,9 +91,10 @@ function returns_api_validate_line(array $line, int $n): array {
  */
 function returns_api_check_bounds(array $po, string $materialId, float $qty): ?string {
     $receivedQty = purchasing_po_line_unstocked_qty($po, $materialId);
+    $unit = (purchasing_company_material($materialId)['unit'] ?? null) ?: 'Kg';
     return purchasing_first_error([
         $receivedQty <= 0 ? 'No received quantity (Recv) is available to return for this item on this purchase order' : null,
-        ($receivedQty > 0 && $qty > $receivedQty) ? ('Returned quantity (' . purchasing_num($qty) . ' Kg) cannot exceed the received quantity (Recv) for this item on this purchase order (' . purchasing_num($receivedQty) . ' Kg)') : null,
+        ($receivedQty > 0 && $qty > $receivedQty) ? ('Returned quantity (' . purchasing_num($qty) . ' ' . $unit . ') cannot exceed the received quantity (Recv) for this item on this purchase order (' . purchasing_num($receivedQty) . ' ' . $unit . ')') : null,
     ]);
 }
 
@@ -115,6 +118,24 @@ function returns_api_validate_grn(array $line, array $po, string $materialId, in
 }
 
 if ($method === 'GET') {
+    // source=ms: Material Supply returns (customer-supplied material handed back during job-work) -
+    // a plain log with no debit note, mirrors pages/returns.php's own $source==='ms' branch.
+    if (get('source') === 'ms') {
+        $msCustomerNames = [];
+        foreach (db_scoped('materialSupplies') as $msRec) {
+            $name = '-';
+            if (!empty($msRec['soId'])) {
+                $msSo = db_find('saleOrders', $msRec['soId']);
+                if ($msSo) { $msCust = purchasing_customer($msSo['customerId'] ?? ''); if ($msCust) $name = $msCust['name'] ?? '-'; }
+            }
+            $msCustomerNames[$msRec['id']] = $name;
+        }
+        $msAll = db_scoped('msReturns');
+        usort($msAll, fn($a, $b) => strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? '')) ?: strnatcasecmp((string)($b['id'] ?? ''), (string)($a['id'] ?? '')));
+        foreach ($msAll as &$r) $r['customerName'] = $msCustomerNames[$r['materialSupplyId'] ?? ''] ?? '-';
+        unset($r);
+        json_response(['msReturns' => $msAll]);
+    }
     $id = get('id');
     if ($id !== '') {
         $r = returns_api_find($id);

@@ -44,32 +44,39 @@ function action_menu(array $items): string {
 }
 
 /**
- * Paginate an array using ?page= and ?per= from the query string.
- * Returns ['rows'=>slice, 'start'=>offset (for S.No), 'total'=>n, 'page'=>, 'pages'=>, 'per'=>].
- * Keep 'page'/'per' when building other links on the page via self_url().
+ * Paginate an array using ?page= and ?per= from the query string (or ?{$key}Page=/?{$key}Per=
+ * when $key is set, so a page with more than one independently-paginated table doesn't have
+ * them fight over the same query params).
+ * Returns ['rows'=>slice, 'start'=>offset (for S.No), 'total'=>n, 'page'=>, 'pages'=>, 'per'=>, 'key'=>].
+ * Keep 'page'/'per' (or their keyed names) when building other links on the page via self_url().
  */
-function paginate(array $items, int $defaultPer = 20): array {
-    $per = (int)get('per', (string)$defaultPer);
+function paginate(array $items, int $defaultPer = 20, string $key = ''): array {
+    $pageParam = $key !== '' ? $key . 'Page' : 'page';
+    $perParam = $key !== '' ? $key . 'Per' : 'per';
+    $per = (int)get($perParam, (string)$defaultPer);
     if (!in_array($per, [10, 20, 50, 100], true)) $per = $defaultPer;
     $total = count($items);
     $pages = max(1, (int)ceil($total / $per));
-    $page = min(max(1, (int)get('page', '1')), $pages);
+    $page = min(max(1, (int)get($pageParam, '1')), $pages);
     $start = ($page - 1) * $per;
-    return ['rows' => array_slice($items, $start, $per), 'start' => $start, 'total' => $total, 'page' => $page, 'pages' => $pages, 'per' => $per];
+    return ['rows' => array_slice($items, $start, $per), 'start' => $start, 'total' => $total, 'page' => $page, 'pages' => $pages, 'per' => $per, 'key' => $key];
 }
 
 /** The ".table-pager" bar for a paginate() result (links instead of the old selects/JS). */
 function pager_html(array $p): string {
     if ($p['total'] < 1) return '';
+    $key = $p['key'] ?? '';
+    $pageParam = $key !== '' ? $key . 'Page' : 'page';
+    $perParam = $key !== '' ? $key . 'Per' : 'per';
     $prev = $p['page'] <= 1 ? '<span class="pager-btn disabled"><i class="fa-solid fa-chevron-left"></i></span>'
-        : '<a class="pager-btn" href="' . h(self_url(['page' => $p['page'] - 1])) . '"><i class="fa-solid fa-chevron-left"></i></a>';
+        : '<a class="pager-btn" href="' . h(self_url([$pageParam => $p['page'] - 1])) . '"><i class="fa-solid fa-chevron-left"></i></a>';
     $next = $p['page'] >= $p['pages'] ? '<span class="pager-btn disabled"><i class="fa-solid fa-chevron-right"></i></span>'
-        : '<a class="pager-btn" href="' . h(self_url(['page' => $p['page'] + 1])) . '"><i class="fa-solid fa-chevron-right"></i></a>';
+        : '<a class="pager-btn" href="' . h(self_url([$pageParam => $p['page'] + 1])) . '"><i class="fa-solid fa-chevron-right"></i></a>';
     // dropdown (navigates on change via assets/js/select.js) with plain links as the no-JS fallback
     $sizes = '<select class="form-select form-select-sm" data-nav aria-label="Rows per page">';
     $links = '';
     foreach ([10, 20, 50, 100] as $n) {
-        $u = self_url(['per' => $n, 'page' => 1]);
+        $u = self_url([$perParam => $n, $pageParam => 1]);
         $sizes .= '<option value="' . h($u) . '"' . ($n === $p['per'] ? ' selected' : '') . '>' . $n . '</option>';
         $links .= $n === $p['per'] ? '<b style="margin:0 4px">' . $n . '</b>' : '<a href="' . h($u) . '" style="margin:0 4px">' . $n . '</a>';
     }

@@ -152,7 +152,7 @@ function billing_num_words_3(int $n, array $ones, array $tens): string {
     $r = $n % 100;
     $parts = [];
     if ($h) $parts[] = $ones[$h] . ' Hundred';
-    if ($r) $parts[] = $r < 20 ? $ones[$r] : trim($tens[intdiv($r, 10)] . ' ' . $ones[$r % 10]);
+    if ($r) $parts[] = $r < 20 ? $ones[$r] : ($r % 10 ? $tens[intdiv($r, 10)] . '-' . $ones[$r % 10] : $tens[intdiv($r, 10)]);
     return implode(' ', $parts);
 }
 
@@ -448,24 +448,28 @@ function billing_invoice_sheet_html(array $inv, array $co): string {
     // items are added, so a multi-item invoice still fits one A4 page instead of always reserving room
     // for a single-item invoice and spilling onto a second page. Floor keeps a visible ledger gap.
     $fillerLineCount = max(1, count($invLines));
-    // Measured (via Dompdf, this exact template, with the real 8mm @page margin actually applied - see
-    // the html-descendant-selector fix above) the tallest filler that still keeps 1-7 line items on one
-    // A4 page: 256/217/174/131/87/64/41px (8 lines leaves only ~3px of slack - too thin to rely on
-    // against real-world text length variance, so it's left to the tapering fallback below instead).
-    // Table stays a small safety margin under each measurement so the ruled gap nearly fills the page
-    // without tipping onto a second page; beyond 7 lines it tapers to 0 at the steepest drop measured.
-    $fillerTable = [250, 211, 168, 125, 81, 58, 35];
-    $fillerHeight = $fillerLineCount <= 7
-        ? $fillerTable[$fillerLineCount - 1]
-        : max(0, 35 - ($fillerLineCount - 7) * 35);
+    // Measured (via Dompdf, this exact template including the letterhead banner, with the real 8mm
+    // @page margin actually applied - see the html-descendant-selector fix above) the tallest filler
+    // that still keeps 1-7 line items on one A4 page. Table stays a small safety margin under each
+    // measurement so the ruled gap nearly fills the page without tipping onto a second page; beyond
+    // 7 lines it stays at 0 (no more room to taper).
+    $fillerTable = [200, 161, 118, 75, 31, 8, 0];
+    $fillerHeight = $fillerLineCount <= 7 ? $fillerTable[$fillerLineCount - 1] : 0;
 
     ob_start(); ?>
 <div class="sheet">
-  <div class="doc-top-bar"><table><tr>
-    <td style="width:140px"></td>
-    <td class="doc-title-main">Tax Invoice</td>
-    <td class="doc-copy-mark">(ORIGINAL FOR RECIPIENT)</td>
-  </tr></table></div>
+  <table class="doc-letterhead"><tr>
+    <td class="brand-cell">
+      <table class="brand-inner"><tr>
+        <td class="sq"><?php if (!empty($co['logo'])): ?><img src="<?= h($co['logo']) ?>"><?php else: ?><?= h(strtoupper(substr((string)($co['code'] ?? 'TG'), 0, 2))) ?><?php endif; ?></td>
+        <td class="brand-label"><?= h($co['name'] ?? 'Turbo Group ERP') ?></td>
+      </tr></table>
+    </td>
+    <td>
+      <div class="doc-title-label">Tax Invoice</div>
+      <div class="doc-copy-mark">(ORIGINAL FOR RECIPIENT)</div>
+    </td>
+  </tr></table>
 
   <div class="invoice-box">
     <!-- Header Grid: Left (Seller, Consignee, Buyer) | Right (Invoice metadata) -->
@@ -832,9 +836,19 @@ function billing_invoice_css(): string {
   /* ── Sheet ── */
   .sheet{width:100%;margin:0;background:#fff;font-family:"DejaVu Sans",Arial,Helvetica,sans-serif;color:#000;}
 
-  .doc-top-bar table{width:100%;}
-  .doc-title-main{font-size:14px;font-weight:800;letter-spacing:0.5px;text-align:center;padding-bottom:3px;}
-  .doc-copy-mark{font-size:9.5px;font-style:italic;color:#333;text-align:right;width:140px;}
+  /* A plain table (not flexbox - Dompdf doesn\'t reliably render display:flex; it was collapsing the
+     logo/brand/title into stacked lines instead of sitting side by side) for the dark letterhead banner. */
+  .doc-letterhead{width:100%;border-collapse:collapse;background:#1c1c1c;border-radius:4px;margin-bottom:8px;}
+  .doc-letterhead td{border:0;padding:8px 14px;color:#fff;vertical-align:middle;}
+  .doc-letterhead .brand-cell{width:1%;white-space:nowrap;}
+  .doc-letterhead .brand-inner{border:0;border-collapse:collapse;}
+  .doc-letterhead .brand-inner td{border:0;padding:0;vertical-align:middle;}
+  .doc-letterhead .sq{width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#ff8a3d,#e8590c);text-align:center;font-size:11px;font-weight:800;color:#fff;}
+  .doc-letterhead .sq img{width:28px;height:28px;object-fit:cover;}
+  .doc-letterhead .brand-label{font-size:15px;font-weight:700;padding-left:8px !important;white-space:nowrap;}
+  .doc-letterhead .doc-title-label{font-size:18px;font-weight:800;letter-spacing:.3px;text-align:right;}
+  .doc-letterhead .doc-copy-mark{font-size:9px;font-style:italic;color:#ddd;text-align:right;margin-top:1px;}
+  @media print{.doc-letterhead{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
 
   .invoice-box{border:2px solid #000;}
 

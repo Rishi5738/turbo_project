@@ -197,12 +197,18 @@ function ms_entry_status(array $m): string {
         $ordered += (float)($l['qty'] ?? 0);
         $received += ms_line_received_qty($m, $li);
     }
-    return $ordered > 0 && $received >= $ordered ? 'received' : ($received > 0 ? 'partial' : 'pending');
+    if ($ordered > 0 && $received >= $ordered) {
+        // COMPLETED once every supplied Kg has both been received AND moved into stores (Store
+        // Inventory) - RECEIVED while it's all been received but some is still sitting unstocked -
+        // mirrors purchasing_po_live_status() (Purchase Orders' own Completed/Received split).
+        return ms_unstocked_qty($m) <= 0.0001 ? 'completed' : 'received';
+    }
+    return $received > 0 ? 'partial' : 'pending';
 }
 
 /** This entry's badge class for its status (mirrors purchasing_po_badge() for Purchase Orders). */
 function ms_badge(string $status): string {
-    return ['received' => 'badge-green', 'partial' => 'badge-amber'][$status] ?? 'badge-stone';
+    return ['completed' => 'badge-green', 'received' => 'badge-blue', 'partial' => 'badge-amber'][$status] ?? 'badge-stone';
 }
 
 /** Per-line Receive/Return/Store data for a Material Supply entry - shared by its list row and detail
@@ -305,14 +311,205 @@ function ms_grn_apply_received(string $grnId): array {
     $qty = (float)($receipts[$idx]['qty'] ?? 0);
     if ($qty <= 0.0001) throw new RuntimeException('Nothing left to store for this GRN.');
 
-    db_tx(function () use (&$m, $receipts, $idx, $grn) {
+    db_tx(function () use (&$m, $receipts, $idx, $grn, $qty) {
         $receipts[$idx]['stockAdded'] = true;
         $m['receipts'] = $receipts;
         db_save('materialSupplies', $m);
+        $grn['storedQtyTotal'] = round((float)($grn['storedQtyTotal'] ?? 0) + $qty, 3);
         $grn['status'] = 'stocked';
         db_save('msGrn', $grn);
     });
     return ['ok' => true, 'qty' => $qty];
+}
+
+/** Stores exactly $qty of this Material Supply GRN row's own remaining qty into the stores area -
+ *  unlike ms_grn_apply_received() (all-or-nothing, the full remaining qty at once), this allows a
+ *  smaller amount so an inspection can split what it accepted into Returned / Stored without covering
+ *  this GRN's entire remaining qty in one shot (mirrors purchasing_grn_store_partial() on the Purchase
+ *  Order side). When $qty already covers everything left, behaves exactly like ms_grn_apply_received().
+ *  Otherwise splits the stored portion into its own brand-new msGrn row (status 'stocked') - needed
+ *  because inventory.php's own "Material Supply stock on hand" sums every msGrn row with status
+ *  'stocked' by its own qty, so the split has to be its own row to be counted there. The original row's
+ *  own 'qty' is NEVER touched by this (same as the Purchase Order side's own grn.qty) - its own running
+ *  total lives in 'storedQtyTotal' instead, so the Received Qty column stays correct wherever this row
+ *  is displayed. */
+function ms_grn_store_partial(string $grnId, float $qty): array {
+    if ($qty <= 0.0001) throw new InvalidArgumentException('Quantity must be greater than 0.');
+    $grn = db_find('msGrn', $grnId);
+    if (!$grn) throw new InvalidArgumentException("GRN $grnId not found.");
+    if (($grn['status'] ?? '') === 'stocked') throw new RuntimeException('This GRN has already been stored to inventory.');
+    $available = round((float)($grn['qty'] ?? 0) - (float)($grn['returnedQty'] ?? 0) - (float)($grn['storedQtyTotal'] ?? 0), 3);
+    if ($qty > $available + 0.0001) {
+        throw new RuntimeException('Cannot store ' . purchasing_num($qty) . ' - only ' . purchasing_num(max(0.0, $available)) . ' is still available on this GRN.');
+    }
+    if ($qty >= $available - 0.0001) {
+        return ms_grn_apply_received($grnId);
+    }
+    $m = db_find('materialSupplies', (string)($grn['materialSupplyId'] ?? ''));
+    if (!$m) throw new RuntimeException('Material supply entry not found for this GRN.');
+
+    db_tx(function () use (&$m, &$grn, $grnId, $qty) {
+        $receipts = is_array($m['receipts'] ?? null) ? $m['receipts'] : [];
+        foreach ($receipts as &$rc) {
+            if (($rc['id'] ?? '') !== $grnId) continue;
+            $rc['qty'] = round((float)($rc['qty'] ?? 0) - $qty, 3);
+        }
+        unset($rc);
+        $storedId = $grnId . '-stored-' . (count($receipts) + 1);
+        $receipts[] = [
+            'id' => $storedId, 'materialSupplyId' => $m['id'], 'lineIndex' => (int)($grn['lineIndex'] ?? 0),
+            'date' => today(), 'qty' => $qty, 'item' => $grn['item'] ?? '', 'unit' => $grn['unit'] ?? 'Kg',
+            'invoiceNo' => $grn['invoiceNo'] ?? '', 'remarks' => $grn['remarks'] ?? '',
+            'receivedBy' => $grn['receivedBy'] ?? '', 'createdAt' => date('Y-m-d H:i:s'), 'stockAdded' => true,
+        ];
+        $m['receipts'] = $receipts;
+        db_save('materialSupplies', $m);
+
+        db_save('msGrn', [
+            'id' => $storedId, 'companyId' => $grn['companyId'] ?? (current_company()['id'] ?? ''),
+            'materialSupplyId' => $m['id'], 'soId' => $grn['soId'] ?? '', 'lineIndex' => (int)($grn['lineIndex'] ?? 0),
+            'date' => today(), 'qty' => $qty, 'returnedQty' => 0, 'status' => 'stocked',
+            'item' => $grn['item'] ?? '', 'unit' => $grn['unit'] ?? 'Kg', 'invoiceNo' => $grn['invoiceNo'] ?? '',
+            'remarks' => $grn['remarks'] ?? '', 'receivedBy' => $grn['receivedBy'] ?? '', 'createdAt' => date('Y-m-d H:i:s'),
+        ]);
+
+        $grn['storedQtyTotal'] = round((float)($grn['storedQtyTotal'] ?? 0) + $qty, 3);
+        db_save('msGrn', $grn);
+    });
+
+    return ['ok' => true, 'qty' => $qty];
+}
+
+/** Sets exactly ONE Material Supply inspection entry's own contribution to a GRN's stored total - its
+ *  own dedicated "$grnId-stored-$inspectionId" split msGrn row (and mirrored materialSupplies.receipts
+ *  entry), created/updated/deleted as needed - to $newQty. Used by pages/msgrninspection.php for every
+ *  save (new or edit) and for delete (newQty 0), instead of the whole GRN's combined total, so each
+ *  saved inspection entry keeps its OWN separate row in the Stock Movements (IN/OUT) listing (one entry
+ *  per actual inspection/batch, not merged into a single running total) and editing or deleting one
+ *  entry only ever touches that entry's own row - every other inspection's own contribution to this same
+ *  GRN is left completely untouched. Throws if $newQty would exceed what's actually still available
+ *  (this entry's own prior contribution, if any, counted back in as still "available" to it). */
+function ms_grn_store_for_inspection(string $grnId, string $inspectionId, float $newQty): void {
+    if ($newQty < 0) throw new InvalidArgumentException('Stored Inventory Qty cannot be negative.');
+    $grn = db_find('msGrn', $grnId);
+    if (!$grn) throw new InvalidArgumentException("GRN $grnId not found.");
+    $m = db_find('materialSupplies', (string)($grn['materialSupplyId'] ?? ''));
+    if (!$m) throw new RuntimeException('Material supply entry not found for this GRN.');
+
+    $splitId = $grnId . '-stored-' . $inspectionId;
+    $existingSplit = db_find('msGrn', $splitId);
+    $oldQty = $existingSplit ? round((float)($existingSplit['qty'] ?? 0), 3) : 0.0;
+    $delta = round($newQty - $oldQty, 3);
+    if (abs($delta) < 0.0005) return;
+
+    $pendingAvailable = round((float)($grn['qty'] ?? 0) - (float)($grn['returnedQty'] ?? 0) - (float)($grn['storedQtyTotal'] ?? 0) + $oldQty, 3);
+    if ($newQty > $pendingAvailable + 0.0001) {
+        throw new RuntimeException('Cannot store ' . purchasing_num($newQty) . ' - only ' . purchasing_num(max(0.0, $pendingAvailable)) . ' is available on this GRN.');
+    }
+
+    db_tx(function () use (&$m, $grnId, $splitId, $inspectionId, $newQty, $delta, $grn) {
+        $receipts = is_array($m['receipts'] ?? null) ? $m['receipts'] : [];
+        // The original (pending) receipt's own remaining qty moves opposite to this split - storing more
+        // shrinks it, storing less (or deleting this split) grows it back.
+        foreach ($receipts as &$rc) {
+            if (($rc['id'] ?? '') === $grnId) { $rc['qty'] = round((float)($rc['qty'] ?? 0) - $delta, 3); break; }
+        }
+        unset($rc);
+        $receipts = array_values(array_filter($receipts, fn($rc) => (string)($rc['id'] ?? '') !== $splitId));
+        if ($newQty > 0.0001) {
+            $receipts[] = [
+                'id' => $splitId, 'materialSupplyId' => $m['id'], 'lineIndex' => (int)($grn['lineIndex'] ?? 0),
+                'date' => $grn['date'] ?? today(), 'qty' => $newQty, 'item' => $grn['item'] ?? '',
+                'unit' => $grn['unit'] ?? 'Kg', 'invoiceNo' => $grn['invoiceNo'] ?? '', 'remarks' => $grn['remarks'] ?? '',
+                'receivedBy' => $grn['receivedBy'] ?? '', 'createdAt' => date('Y-m-d H:i:s'), 'stockAdded' => true,
+                'inspectionId' => $inspectionId,
+            ];
+        }
+        $m['receipts'] = $receipts;
+        db_save('materialSupplies', $m);
+
+        if ($newQty > 0.0001) {
+            db_save('msGrn', [
+                'id' => $splitId, 'companyId' => $grn['companyId'] ?? (current_company()['id'] ?? ''),
+                'materialSupplyId' => $m['id'], 'soId' => $grn['soId'] ?? '', 'lineIndex' => (int)($grn['lineIndex'] ?? 0),
+                'date' => today(), 'qty' => $newQty, 'returnedQty' => 0, 'status' => 'stocked',
+                'item' => $grn['item'] ?? '', 'unit' => $grn['unit'] ?? 'Kg', 'invoiceNo' => $grn['invoiceNo'] ?? '',
+                'remarks' => $grn['remarks'] ?? '', 'receivedBy' => $grn['receivedBy'] ?? '', 'createdAt' => date('Y-m-d H:i:s'),
+                'inspectionId' => $inspectionId,
+            ]);
+        } else {
+            db_delete('msGrn', $splitId);
+        }
+
+        $grnFresh = db_find('msGrn', $grnId);
+        if ($grnFresh) {
+            $grnFresh['storedQtyTotal'] = max(0.0, round((float)($grnFresh['storedQtyTotal'] ?? 0) + $delta, 3));
+            $stillPending = round((float)($grnFresh['qty'] ?? 0) - (float)($grnFresh['returnedQty'] ?? 0) - $grnFresh['storedQtyTotal'], 3);
+            $grnFresh['status'] = ($stillPending <= 0.0001 && $grnFresh['storedQtyTotal'] > 0.0001) ? 'stocked' : 'pending_stock';
+            db_save('msGrn', $grnFresh);
+        }
+    });
+}
+
+/** Fully undoes and deletes a Material Supply return (ms_grn_deduct()'s own msReturns row): adds the
+ *  returned qty back onto its original receipt entry (recreating it if ms_grn_deduct() had dropped it
+ *  entirely for hitting 0) and lowers the GRN's own returnedQty back down to match - mirrors
+ *  purchasing_return_delete() on the Purchase Order side, simplified for Material Supply's own return
+ *  model (no debit note, no company stock to restore - a customer-supplied material return never touches
+ *  rawMaterials). Used both when "Raise Return" is unticked while editing an inspection entry that
+ *  previously had one, and when that entry itself is deleted (pages/msgrninspection.php's
+ *  delete_inspection action). No-op if $returnId is blank or the return no longer exists. Caller wraps
+ *  in db_tx(). */
+function ms_return_delete(string $returnId): void {
+    if ($returnId === '') return;
+    $r = db_find('msReturns', $returnId);
+    if (!$r) return;
+    $grnId = (string)($r['grnId'] ?? '');
+    $qty = round((float)($r['qty'] ?? 0), 3);
+    $grn = $grnId !== '' ? db_find('msGrn', $grnId) : null;
+    if ($grn && $qty > 0.0001) {
+        $m = db_find('materialSupplies', (string)($grn['materialSupplyId'] ?? ''));
+        if ($m) {
+            $receipts = is_array($m['receipts'] ?? null) ? $m['receipts'] : [];
+            $found = false;
+            foreach ($receipts as &$rc) {
+                if (($rc['id'] ?? '') === $grnId) { $rc['qty'] = round((float)($rc['qty'] ?? 0) + $qty, 3); $found = true; break; }
+            }
+            unset($rc);
+            if (!$found) {
+                // ms_grn_deduct() dropped this receipt entirely when it hit 0 - recreate it from the
+                // GRN row's own fields, same shape ms_grn_store_partial()'s own split rows use.
+                $receipts[] = [
+                    'id' => $grnId, 'materialSupplyId' => $m['id'], 'lineIndex' => (int)($grn['lineIndex'] ?? 0),
+                    'date' => $grn['date'] ?? today(), 'qty' => $qty, 'item' => $grn['item'] ?? '',
+                    'unit' => $grn['unit'] ?? 'Kg', 'invoiceNo' => $grn['invoiceNo'] ?? '', 'remarks' => $grn['remarks'] ?? '',
+                    'receivedBy' => $grn['receivedBy'] ?? '', 'createdAt' => $grn['createdAt'] ?? date('Y-m-d H:i:s'),
+                ];
+            }
+            $m['receipts'] = $receipts;
+            db_save('materialSupplies', $m);
+        }
+        $grn['returnedQty'] = max(0.0, round((float)($grn['returnedQty'] ?? 0) - $qty, 3));
+        db_save('msGrn', $grn);
+    }
+    db_delete('msReturns', $returnId);
+}
+
+/** Edits an existing Material Supply return IN PLACE (same `msReturns` row id) - used only by the
+ *  Inspection page's "Edit" flow, where changing the Returned Qty/Reason is meant to update the SAME
+ *  return it originally raised rather than leave the old one standing and raise a new one. Internally:
+ *  fully reverses the return's old effect (ms_return_delete()), then re-applies the new qty exactly as
+ *  raising a fresh return would (ms_grn_deduct()), forcing it to keep the SAME id so callers (and the
+ *  inspection's own stored returnId) never have to track a changing id across edits. Mirrors
+ *  purchasing_grn_return_edit(). Caller wraps in db_tx(). */
+function ms_grn_return_edit(string $returnId, float $newQty, string $newReason): void {
+    if ($newQty <= 0.0001) throw new InvalidArgumentException('Qty Returned must be greater than 0.');
+    $r = db_find('msReturns', $returnId);
+    if (!$r) throw new InvalidArgumentException('Return not found.');
+    $grnId = (string)($r['grnId'] ?? '');
+    $date = (string)($r['date'] ?? '');
+    ms_return_delete($returnId);
+    ms_grn_deduct($grnId, $newQty, $newReason, $date, $returnId);
 }
 
 /** Edits a single Material Supply GRN row - date, qty, invoice no. and remarks only. Qty is capped at
@@ -365,6 +562,40 @@ function ms_grn_edit(string $grnId, string $date, string $qty, string $invoiceNo
     return ['qty' => $newQty, 'maxQty' => $maxQty];
 }
 
+/** Deletes one Material Supply GRN row (and its own materialSupplies.receipts entry) - mirrors
+ *  purchasing_grn_delete() on the Purchase Order side, but "Store Inventory" here never touches
+ *  rawMaterials' own stock balance (see the note above ms_line_received_qty()), so unlike the PO side
+ *  there's no stock/stockTransactions reversal to do even for an already-stocked row - just the receipt
+ *  + GRN row themselves, and any inspections raised against it. */
+function ms_grn_delete(string $grnId): array {
+    $grn = db_find('msGrn', $grnId);
+    if (!$grn || ($grn['companyId'] ?? '') !== (current_company()['id'] ?? '')) {
+        throw new InvalidArgumentException('GRN record not found.');
+    }
+    if (db_where('msReturns', 'grnId', $grnId)) {
+        throw new RuntimeException('This GRN has a Return raised against it - remove that first.');
+    }
+    $m = db_find('materialSupplies', (string)($grn['materialSupplyId'] ?? ''));
+    if (!$m) throw new InvalidArgumentException('Linked material supply entry not found.');
+    $receipts = is_array($m['receipts'] ?? null) ? $m['receipts'] : [];
+    $idx = null;
+    foreach ($receipts as $i => $rc) if (($rc['id'] ?? '') === $grnId) { $idx = $i; break; }
+    if ($idx === null) throw new InvalidArgumentException('This GRN\'s receipt record could not be found on its material supply entry.');
+    $qty = (float)($receipts[$idx]['qty'] ?? 0);
+
+    db_tx(function () use (&$m, $receipts, $idx, $grn) {
+        array_splice($receipts, $idx, 1);
+        $m['receipts'] = $receipts;
+        db_save('materialSupplies', $m);
+        db_delete('msGrn', $grn['id']);
+        // No DB-level FK cascade from inspections.grnId any more (it can point at either `grn` or
+        // `msGrn` depending on each row's own `source`) - clean up explicitly instead.
+        foreach (db_where('inspections', 'grnId', $grn['id']) as $insp) db_delete('inspections', $insp['id']);
+    });
+
+    return ['materialSupplyId' => $m['id'], 'qty' => $qty];
+}
+
 /**
  * Logs $qty of one specific Material Supply GRN row being handed back to the customer - a plain audit
  * record (qty, reason, date), not a debit note, since no money is owed to a customer the way it is to
@@ -379,22 +610,26 @@ function ms_grn_edit(string $grnId, string $date, string $qty, string $invoiceNo
  * ms_entry_status(), the GRN row's own "Recv: X" figure) updates automatically. Returns the new
  * msReturns row's id.
  */
-function ms_grn_deduct(string $grnId, float $qty, string $reason = '', string $date = ''): string {
+function ms_grn_deduct(string $grnId, float $qty, string $reason = '', string $date = '', string $forceId = ''): string {
     if ($qty <= 0.0001) throw new InvalidArgumentException('Quantity must be greater than 0.');
     if ($date !== '' && ($e = validate_date($date, true, 'Return date'))) throw new InvalidArgumentException($e);
     $grn = db_find('msGrn', $grnId);
     if (!$grn) throw new InvalidArgumentException("GRN $grnId not found.");
     if (($grn['status'] ?? '') === 'stocked') throw new RuntimeException('This GRN has already been stored to inventory.');
-    $remaining = (float)($grn['qty'] ?? 0);
+    // This GRN row's own 'qty' is always its full original received amount, never mutated here or by
+    // ms_grn_store_partial() - same as the Purchase Order side's own grn.qty - so every "remaining"
+    // figure (here, and wherever this row is displayed) comes from qty minus what's already been
+    // returned/stored instead, and the Received Qty column never drifts away from what was truly received.
+    $remaining = round((float)($grn['qty'] ?? 0) - (float)($grn['returnedQty'] ?? 0) - (float)($grn['storedQtyTotal'] ?? 0), 3);
     if ($qty > $remaining + 0.0001) {
-        throw new RuntimeException('Returned quantity (' . purchasing_num($qty) . ') cannot exceed the available quantity on GRN ' . $grnId . ' (' . purchasing_num($remaining) . ').');
+        throw new RuntimeException('Returned quantity (' . purchasing_num($qty) . ') cannot exceed the available quantity on GRN ' . $grnId . ' (' . purchasing_num(max(0.0, $remaining)) . ').');
     }
     $m = db_find('materialSupplies', (string)($grn['materialSupplyId'] ?? ''));
     if (!$m) throw new RuntimeException('Material supply entry not found for this GRN.');
     $lineIndex = (int)($grn['lineIndex'] ?? 0);
     $lines = ms_line_items($m);
     $co = current_company();
-    $id = uid('MSR');
+    $id = $forceId !== '' ? $forceId : uid('MSR');
 
     db_tx(function () use (&$m, &$grn, $grnId, $qty) {
         $receipts = is_array($m['receipts'] ?? null) ? $m['receipts'] : [];
@@ -408,7 +643,6 @@ function ms_grn_deduct(string $grnId, float $qty, string $reason = '', string $d
         $m['receipts'] = array_values(array_filter($receipts, fn($r) => !empty($r['stockAdded']) || (float)($r['qty'] ?? 0) > 0.0001));
         db_save('materialSupplies', $m);
 
-        $grn['qty'] = round((float)($grn['qty'] ?? 0) - $qty, 3);
         $grn['returnedQty'] = round((float)($grn['returnedQty'] ?? 0) + $qty, 3);
         db_save('msGrn', $grn);
     });
@@ -711,6 +945,49 @@ function purchasing_po_amounts(array $po): array {
     return [$t['subtotal'], $t['gstAmount'], $t['grandTotal']];
 }
 
+/** This PO's own unpaid balance - Grand Total minus whatever Advance Amount was paid at order time.
+ *  Feeds directly into the vendor's own `outstanding` balance (see
+ *  purchasing_po_sync_vendor_outstanding()) - the same balance Vendor Payments pays down
+ *  (api/vendorpayments.php), so a vendor with an unpaid PO balance shows up there to be paid off. */
+function purchasing_po_balance(array $po): float {
+    $grandTotal = purchasing_po_tax_totals($po)['grandTotal'];
+    $advance = (float)($po['advanceAmount'] ?? 0);
+    return max(0.0, billing_money($grandTotal - $advance));
+}
+
+/** Keeps a vendor's own `outstanding` balance in sync with one Purchase Order's own unpaid balance
+ *  (purchasing_po_balance()), called from api/purchaseorders.php on create/edit/delete so the PO's own
+ *  contribution to what's owed never drifts out of sync - Vendor Payments then always reflects the true
+ *  combined total: Opening Balance + every PO's own unpaid balance.
+ *  $oldVendorId/$oldBalance is this same PO as it stood BEFORE this change (empty vendor id + 0 balance
+ *  for a brand-new PO); $newVendorId/$newBalance is empty vendor id + 0 balance when the PO is being
+ *  deleted outright. A changed vendor (editing a PO onto a different vendor) is handled by moving the
+ *  balance off the old vendor and onto the new one, never left double-counted on both. */
+function purchasing_po_sync_vendor_outstanding(string $oldVendorId, float $oldBalance, string $newVendorId, float $newBalance): void {
+    if ($oldVendorId === $newVendorId) {
+        if (abs($newBalance - $oldBalance) < 0.005 || $newVendorId === '') return;
+        $vendor = db_find('vendors', $newVendorId);
+        if (!$vendor) return;
+        $vendor['outstanding'] = max(0.0, billing_money(($vendor['outstanding'] ?? 0) + ($newBalance - $oldBalance)));
+        db_save('vendors', $vendor);
+        return;
+    }
+    if ($oldVendorId !== '' && $oldBalance > 0.005) {
+        $ov = db_find('vendors', $oldVendorId);
+        if ($ov) {
+            $ov['outstanding'] = max(0.0, billing_money(($ov['outstanding'] ?? 0) - $oldBalance));
+            db_save('vendors', $ov);
+        }
+    }
+    if ($newVendorId !== '' && $newBalance > 0.005) {
+        $nv = db_find('vendors', $newVendorId);
+        if ($nv) {
+            $nv['outstanding'] = billing_money(($nv['outstanding'] ?? 0) + $newBalance);
+            db_save('vendors', $nv);
+        }
+    }
+}
+
 /** This PO's line items, normalized - a legacy PO saved before per-line items existed (flat item/qty/
  *  rate/rawMaterialId) is returned as a single-entry list so every caller can treat all POs uniformly. */
 function purchasing_po_lines(array $po): array {
@@ -722,6 +999,35 @@ function purchasing_po_lines(array $po): array {
         'materialId' => $po['rawMaterialId'] ?? null,
         'gstPct' => (float)($po['cgstRate'] ?? 0) + (float)($po['sgstRate'] ?? 0),
     ]];
+}
+
+/** This PO's own single unit, when every line item on it shares the same one - used to label a summed
+ *  total (e.g. "Received Quantity: X Kg") across the whole PO. Returns '' for a mixed-unit PO (e.g. Kg
+ *  + Meter together), since a single combined total can't honestly carry just one of those units. */
+function purchasing_po_unit(array $po): string {
+    $units = [];
+    foreach (purchasing_po_lines($po) as $line) {
+        $m = purchasing_company_material((string)($line['materialId'] ?? ''));
+        $units[(string)($m['unit'] ?? 'Kg')] = true;
+    }
+    return count($units) === 1 ? array_key_first($units) : '';
+}
+
+/** Live-derived status (never trusts the separately-cached $po['status'] field, which various
+ *  receive/store/return actions don't always keep perfectly in sync - see purchasing_po_received_qty()):
+ *  COMPLETED once every ordered qty has both been received from the vendor AND moved into inventory,
+ *  RECEIVED once it's all been received but some is still sitting unstocked, PARTIAL while only some
+ *  has been received at all, else whatever's on file (sent, or closed once a Debit closes the PO out).
+ *  Shared by pages/purchaseorders.php and api/purchaseorders.php so both compute identically. */
+function purchasing_po_live_status(array $po): string {
+    if (($po['status'] ?? '') === 'closed') return 'closed';
+    $ordered = (float)($po['qty'] ?? 0);
+    $received = purchasing_po_received_qty($po);
+    $pending = max(0, $ordered - $received);
+    $unstocked = purchasing_po_unstocked_qty($po);
+    if ($pending <= 0.0001 && $received > 0) return $unstocked <= 0.0001 ? 'completed' : 'received';
+    if ($received > 0) return 'partial';
+    return (string)($po['status'] ?? 'sent');
 }
 
 /** Quantity already received against one specific line item's material on this PO (sum of its own
@@ -766,6 +1072,21 @@ function purchasing_po_receive_goods(string $poId, array $quantities, string $da
     $receipts = is_array($po['receipts'] ?? null) ? $po['receipts'] : [];
     $newLines = [];
     $totalThisCall = 0.0;
+    // Next GRN sequence number for this PO: the highest "-N" suffix ever used (across every receipt
+    // still on file), not count($receipts) - a GRN deleted earlier (purchasing_grn_delete() physically
+    // removes its row) shrinks that count, so count()+1 can land back on a number that's already in use
+    // by a still-existing receipt for a DIFFERENT material, silently colliding two unrelated GRNs onto
+    // the same id (and overwriting the earlier one's own `grn` table row, since db_save() there is
+    // keyed by id).
+    $grnSeqPrefix = 'GRN-' . $po['id'] . '-';
+    $nextSeq = 1;
+    foreach ($receipts as $rc) {
+        $rid = (string)($rc['id'] ?? '');
+        if (str_starts_with($rid, $grnSeqPrefix)) {
+            $suffix = substr($rid, strlen($grnSeqPrefix));
+            if (ctype_digit($suffix)) $nextSeq = max($nextSeq, (int)$suffix + 1);
+        }
+    }
 
     foreach (purchasing_po_lines($po) as $line) {
         $materialId = (string)($line['materialId'] ?? '');
@@ -789,7 +1110,7 @@ function purchasing_po_receive_goods(string $poId, array $quantities, string $da
         $cgstAmt = round($amount * $halfGst / 100, 2);
         $sgstAmt = round($amount * $halfGst / 100, 2);
         $totalAmt = round($amount + $cgstAmt + $sgstAmt, 2);
-        $seq = count($receipts) + count($newLines) + 1;
+        $seq = $nextSeq + count($newLines);
 
         $newLines[] = [
             'rm' => $rm,
@@ -928,14 +1249,19 @@ function purchasing_grn_edit(string $grnId, string $date, string $qty, string $i
     }
     $oldTotalQty = round($oldTotalQty, 3);
     $lineOrdered = 0.0;
+    $lineFound = false;
     foreach (purchasing_po_lines($po) as $line) {
-        if ((string)($line['materialId'] ?? '') === $materialId) { $lineOrdered = (float)($line['qty'] ?? 0); break; }
+        if ((string)($line['materialId'] ?? '') === $materialId) { $lineOrdered = (float)($line['qty'] ?? 0); $lineFound = true; break; }
     }
     $otherReceived = 0.0;
     foreach ($receipts as $i => $rc) {
         if (!in_array($i, $ownIndices, true) && (string)($rc['rawMaterialId'] ?? '') === $materialId) $otherReceived += (float)($rc['qty'] ?? 0);
     }
-    $maxQty = max(0.0, round($lineOrdered - $otherReceived, 3));
+    // No PO line item carries this receipt's own materialId (e.g. a receipt logged outside the normal
+    // "Receive Goods" flow, such as scrap returned from a rework job) - there's no "ordered qty" to cap
+    // it against, so it's only ever capped by this own GRN's existing total (shrinking/growing freely),
+    // never forced down to 0 just because the lookup found nothing to compare it to.
+    $maxQty = $lineFound ? max(0.0, round($lineOrdered - $otherReceived, 3)) : max((float)$qty, $oldTotalQty);
     $newQty = min((float)$qty, $maxQty);
     if ($newQty <= 0) throw new InvalidArgumentException('Nothing left to receive against this item - it is already fully received by other entries.');
 
@@ -1054,19 +1380,28 @@ function purchasing_grn_edit(string $grnId, string $date, string $qty, string $i
  * purchasing_grn_edit() does), reverses this receipt's own stock + ledger effect only if it had
  * actually been Stored to Inventory, and removes its own stockTransactions/journalEntries rows - every
  * other receipt, the PO record itself, and the raw material's stock from any other receipt are left
- * untouched. Blocked if a Return/Debit Note was already raised against this specific GRN, so that
- * return record is never left pointing at a deleted GRN.
+ * untouched. Any Return/Debit Note already raised against this specific GRN is cascade-deleted first
+ * (purchasing_return_delete() - reverses its own receipt/stock effect and removes its debit note +
+ * ledger entries), the same way deleting a saved Inspection entry already cascades its own linked
+ * Return, so a return record is never left pointing at a deleted GRN.
  */
 function purchasing_grn_delete(string $grnId): array {
     $grn = db_find('grn', $grnId);
     if (!$grn || ($grn['companyId'] ?? '') !== (current_company()['id'] ?? '')) {
         throw new InvalidArgumentException('GRN record not found.');
     }
-    // A return against this GRN never mutates its own returnedQty anymore (see purchasing_grn_deduct())
-    // - it's recorded on the `returns` table instead, which is what this guard checks.
-    if (db_where('returns', 'grnId', $grnId)) {
-        throw new RuntimeException('This GRN has a Return / Debit Note raised against it - remove that first.');
-    }
+
+    db_tx(function () use ($grnId) {
+        // A return against this GRN never mutates its own returnedQty anymore (see
+        // purchasing_grn_deduct()) - it's recorded on the `returns` table instead, found here by grnId.
+        foreach (db_where('returns', 'grnId', $grnId) as $r) {
+            purchasing_return_delete((string)$r['id']);
+        }
+    });
+
+    // Re-read fresh: purchasing_return_delete() above may have restored qty back onto this GRN's own PO
+    // receipt line, so $qty/$wasStocked below must reflect that, not the stale pre-cascade state.
+    $grn = db_find('grn', $grnId);
     $po = db_find('purchaseOrders', $grn['poId'] ?? '');
     if (!$po) throw new InvalidArgumentException('Linked purchase order not found.');
     $receipts = is_array($po['receipts'] ?? null) ? $po['receipts'] : [];
@@ -1337,6 +1672,50 @@ function purchasing_grn_store_partial(string $grnId, float $qty): array {
  *  the original GRN row is never mutated by a return (see purchasing_grn_deduct()), so "how much of
  *  this GRN has already been returned" lives here instead of on a returnedQty field that would get
  *  overwritten by each new return. */
+/** Identifies which single "Receive Goods" action a GRN line came from: every line created by the
+ *  same call to purchasing_po_receive_goods() shares the same PO, date, invoice no., remarks,
+ *  received-by and the same createdAt minute (each line is stamped separately but within the same
+ *  request) - used by the Goods Receipts list to show one row per receiving action instead of one row
+ *  per material line, and by pages/grnbatchdetail.php to look the group back up from a URL. */
+function purchasing_grn_batch_key(array $g): string {
+    return ($g['poId'] ?? '') . '|' . ($g['date'] ?? '') . '|' . ($g['invoiceNo'] ?? '') . '|' . ($g['remarks'] ?? '') . '|' . ($g['receivedBy'] ?? '') . '|' . substr((string)($g['createdAt'] ?? ''), 0, 16);
+}
+
+/** Groups a list of GRN rows (already filtered/sorted) into their receiving batches, preserving
+ *  the input order. Each group is itself ordered the same as it appears in $rows. */
+function purchasing_grn_batches(array $rows): array {
+    $groups = [];
+    $order = [];
+    foreach ($rows as $g) {
+        $key = purchasing_grn_batch_key($g);
+        if (!isset($groups[$key])) { $groups[$key] = []; $order[] = $key; }
+        $groups[$key][] = $g;
+    }
+    return array_map(fn($k) => $groups[$k], $order);
+}
+
+/** Same batching idea as purchasing_grn_batch_key(), for the Material Supply side: groups msGrn rows
+ *  logged together by one "Receive Goods" action against a Material Supply entry (ms_receive_goods()
+ *  stamps every line from that same call with the same date/invoiceNo/remarks/receivedBy and the same
+ *  createdAt minute) - used by the Goods Receipts list (source=ms) to show one row per receiving action
+ *  instead of one row per item line, and by pages/msgrnbatchdetail.php to look the group back up from a URL. */
+function ms_grn_batch_key(array $g): string {
+    return ($g['materialSupplyId'] ?? '') . '|' . ($g['date'] ?? '') . '|' . ($g['invoiceNo'] ?? '') . '|' . ($g['remarks'] ?? '') . '|' . ($g['receivedBy'] ?? '') . '|' . substr((string)($g['createdAt'] ?? ''), 0, 16);
+}
+
+/** Groups a list of msGrn rows (already filtered/sorted) into their receiving batches, preserving
+ *  the input order. Each group is itself ordered the same as it appears in $rows. */
+function ms_grn_batches(array $rows): array {
+    $groups = [];
+    $order = [];
+    foreach ($rows as $g) {
+        $key = ms_grn_batch_key($g);
+        if (!isset($groups[$key])) { $groups[$key] = []; $order[] = $key; }
+        $groups[$key][] = $g;
+    }
+    return array_map(fn($k) => $groups[$k], $order);
+}
+
 function purchasing_grn_total_returned(string $grnId): float {
     $sum = 0.0;
     foreach (db_where('grn', 'relatedGrnId', $grnId) as $row) {
@@ -1514,14 +1893,73 @@ function purchasing_grn_return_edit(string $returnId, float $newQty, string $new
     }
 }
 
+/** Fully undoes and deletes a return: restores the Recv/stock effect it had (same restore
+ *  purchasing_grn_return_edit() does before re-applying a new qty), and removes its own `returns`,
+ *  `debitNotes` and the debit note's `journalEntries` rows. Used both when "Raise Return" is unticked
+ *  while editing an inspection entry that previously had one, and when that inspection entry itself is
+ *  deleted (pages/grninspection.php's delete_inspection action). No-op if $returnId is blank or the
+ *  return no longer exists. Caller wraps in db_tx(). */
+function purchasing_return_delete(string $returnId): void {
+    if ($returnId === '') return;
+    $r = db_find('returns', $returnId);
+    if (!$r) return;
+    $returnGrnRowId = (string)($r['returnGrnRowId'] ?? '');
+    $grnId = (string)($r['grnId'] ?? '');
+    $recvQty = isset($r['recvQtyAdjusted']) ? (float)$r['recvQtyAdjusted'] : (float)($r['qty'] ?? 0);
+    $stockQty = isset($r['stockQtyAdjusted']) ? (float)$r['stockQtyAdjusted'] : 0.0;
+    if ($grnId !== '' && $returnGrnRowId !== '') {
+        purchasing_grn_restore($returnGrnRowId, $recvQty);
+    } else {
+        $po = db_find('purchaseOrders', (string)($r['poId'] ?? ''));
+        if ($po && $recvQty > 0.0001) {
+            purchasing_po_restore_unstocked($po, $recvQty, (string)($r['materialId'] ?? ''), $po['item'] ?? '');
+            db_save('purchaseOrders', $po);
+        }
+        if ($stockQty > 0.0001 && !empty($r['materialId'])) purchasing_adjust_stock((string)$r['materialId'], $stockQty);
+    }
+    if (!empty($r['debitNoteId'])) {
+        foreach (array_filter(db_where('journalEntries', 'refId', $r['debitNoteId']), fn($j) => ($j['refType'] ?? '') === 'debitnote') as $j) db_delete('journalEntries', $j['id']);
+        db_delete('debitNotes', $r['debitNoteId']);
+    }
+    db_delete('returns', $r['id']);
+}
+
+/** Collapses every 'in'-type stockTransactions row for $grnId down to exactly one, so the GRN's Stock
+ *  Movements (IN/OUT) listing shows a single entry for this GRN's stored total rather than a growing
+ *  pile of duplicate "+N IN" rows every time purchasing_grn_store_qty_edit() grows it (each growth
+ *  otherwise goes through purchasing_grn_store_partial(), which - correctly, for a normal one-off Store
+ *  Inventory action - always raises its own brand-new transaction row). Keeps the earliest row (oldest
+ *  id) and sets its qty to the GRN's own current storedQtyTotal (the actual source of truth), deleting
+ *  every other 'in' row for it; deletes the row entirely once storedQtyTotal is 0, so a fully-reversed
+ *  edit (or a deleted inspection that zeroed it back out) leaves no stale "0 ... IN" entry behind. */
+function purchasing_grn_consolidate_stock_in_tx(string $grnId): void {
+    $grn = db_find('grn', $grnId);
+    $total = round((float)($grn['storedQtyTotal'] ?? 0), 3);
+    $rows = array_values(array_filter(db_where('stockTransactions', 'grnId', $grnId), fn($t) => ($t['type'] ?? '') === 'in'));
+    if (!$rows) return;
+    usort($rows, fn($a, $b) => strcmp((string)($a['id'] ?? ''), (string)($b['id'] ?? '')));
+    $keep = array_shift($rows);
+    foreach ($rows as $extra) db_delete('stockTransactions', $extra['id']);
+    if ($total <= 0.0001) {
+        db_delete('stockTransactions', $keep['id']);
+    } else {
+        $keep['qty'] = $total;
+        db_save('stockTransactions', $keep);
+    }
+}
+
 /** Edits this GRN's own TOTAL Stored-to-Inventory qty (its storedQtyTotal, across every one of its own
  *  "$grnId-stored-N" split rows - there can be more than one, e.g. from separate partial-store actions
  *  over time) to exactly $newTotal - used only by the Inspection page's "Edit" flow. Growing the total
  *  reuses purchasing_grn_store_partial() for just the added portion (same behavior a normal Store
- *  Inventory action has: a new split row, the unstocked line shrinks by the same amount). Shrinking the
- *  total pulls back out of the most-recently-created split(s) first, adjusting live stock down and
- *  growing the unstocked line's own qty back up, until the new total is reached - so a single edit can
- *  never "lose" a different, earlier store action, only ever change this GRN's own combined total. */
+ *  Inventory action has: a new split row, the unstocked line shrinks by the same amount), then
+ *  consolidates the Stock Movements entry back down to one (purchasing_grn_consolidate_stock_in_tx())
+ *  so editing an inspection updates the SAME Stock Movements row instead of piling up a new one each
+ *  time. Shrinking the total pulls back out of the most-recently-created split(s) first, adjusting live
+ *  stock down and growing the unstocked line's own qty back up, until the new total is reached - so a
+ *  single edit (or a deleted inspection, via grninspection.php) can never "lose" a different, earlier
+ *  store action, only ever change this GRN's own combined total and its one Stock Movements entry to
+ *  match - removed entirely once that total reaches 0. */
 function purchasing_grn_store_qty_edit(string $grnId, float $newTotal): void {
     if ($newTotal < 0) throw new InvalidArgumentException('Stored Inventory Qty cannot be negative.');
     $grn = db_find('grn', $grnId);
@@ -1535,6 +1973,7 @@ function purchasing_grn_store_qty_edit(string $grnId, float $newTotal): void {
         // purchasing_grn_store_partial() already enforces the "not more than what's still unstocked"
         // bound and keeps storedQtyTotal / status / stock / ledger all in sync.
         purchasing_grn_store_partial($grnId, $delta);
+        purchasing_grn_consolidate_stock_in_tx($grnId);
         return;
     }
 
@@ -1584,14 +2023,11 @@ function purchasing_grn_store_qty_edit(string $grnId, float $newTotal): void {
         $grn['storedQtyTotal'] = round($storedQtyTotal, 3);
         $grn['status'] = ($unstockedQty <= 0.0001 && $storedQtyTotal > 0.0001) ? 'stocked' : 'pending_stock';
         db_save('grn', $grn);
-
-        $tx = array_values(array_filter(db_where('stockTransactions', 'grnId', $grn['id']), fn($t) => ($t['type'] ?? '') === 'in'));
-        if ($tx) {
-            $txRow = $tx[0];
-            $txRow['qty'] = $storedQtyTotal;
-            db_save('stockTransactions', $txRow);
-        }
     });
+    // Also collapses any pre-existing duplicate 'in' rows for this GRN (e.g. left over from before this
+    // consolidation existed) down to one, and removes it entirely once storedQtyTotal has reached 0 -
+    // covers grninspection.php deleting an inspection entirely back down to nothing stored.
+    purchasing_grn_consolidate_stock_in_tx($grnId);
 }
 
 /** Reverses the stock (only for receipts that were actually Stored to Inventory) + ledger effect of
@@ -1810,11 +2246,6 @@ function ms_source_options(): array {
     return $o;
 }
 
-/** Best-effort city name pulled from a "..., City - 641110" style address line, for the jurisdiction note. */
-function purchasing_address_city(string $address): string {
-    return preg_match('/,\s*([A-Za-z ]+?)\s*-\s*\d{6}/', $address, $m) ? trim($m[1]) : '';
-}
-
 /** Purchase Order "Receipt": a Tally-style purchase voucher print (same boxed-grid language as the
  *  Tax Invoice in billing.php), showing our company as buyer/consignee and the vendor as supplier. Exits. */
 function purchasing_po_print(array $p, bool $preview = false): void {
@@ -1829,18 +2260,13 @@ function purchasing_po_print(array $p, bool $preview = false): void {
     $cgstAmount = $taxTotals['cgstAmount'];
     $sgstAmount = $taxTotals['sgstAmount'];
     $grandTotal = $taxTotals['grandTotal'];
-
-    // Small blank filler row so the items table doesn't look visually cramped against the totals row
-    // right below it - kept short on purpose so a one- or two-line PO stays compact on a single page
-    // instead of stretching down near the bottom of the A4 sheet.
-    $taxLines = ($cgstAmount > 0 ? 1 : 0) + ($sgstAmount > 0 ? 1 : 0);
-    $itemSpacerPt = max(12, 40 - $taxLines * 10);
+    $advanceAmount = round((float)($p['advanceAmount'] ?? 0), 2);
+    $balanceAmount = max(0.0, round($grandTotal - $advanceAmount, 2));
 
     $coState = billing_gstin_state_code($co['gstin'] ?? '');
     $vState = billing_gstin_state_code($v['gstin'] ?? '');
     $coStateName = EWB_STATES[$coState] ?? '';
     $vStateName = EWB_STATES[$vState] ?? '';
-    $city = purchasing_address_city((string)($co['address'] ?? ''));
 
     $field = function (string $label, string $value, bool $mono = false, int $colspan = 3) {
         echo '<td colspan="' . $colspan . '"><span class="lbl">' . h($label) . '</span>' . ($value !== '' ? '<br><b' . ($mono ? ' class="mono"' : '') . '>' . h($value) . '</b>' : '') . '</td>';
@@ -1851,16 +2277,51 @@ function purchasing_po_print(array $p, bool $preview = false): void {
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>Purchase Order <?= h($p['id']) ?></title>
 <style>
   *{box-sizing:border-box;}
-  body{font-family:"DejaVu Sans",Arial,Helvetica,sans-serif;color:#000;background:#f0f0f0;margin:0;font-size:11.5px;line-height:1.35;}
+  <?php // Grey canvas is only for the on-screen "paper on a desk" preview look - Dompdf (actual PDF /
+        // print output) renders with its default 'screen' media type, so it ignores the @media print
+        // override below and would otherwise print/PDF this grey wherever the sheet falls short of a
+        // full page, reading as an unfilled/cut-off page even once the content itself reaches the
+        // bottom margin. ?>
+  body{font-family:"DejaVu Sans",Arial,Helvetica,sans-serif;color:#000;background:<?= $preview ? '#f0f0f0' : '#fff' ?>;margin:0;font-size:11.5px;line-height:1.35;}
   .toolbar{padding:10px 20px;border-bottom:1px solid #ddd;display:flex;gap:10px;align-items:center;background:#fff;position:sticky;top:0;z-index:10;}
   .toolbar a{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:1px solid #ccc;border-radius:6px;color:#333;text-decoration:none;font-size:12px;font-weight:600;}
   .toolbar a.print-btn{background:#c0392b;color:#fff;border-color:#c0392b;}
   .toolbar span{color:#777;font-size:11.5px;}
-  .sheet{width:100%;margin:0;background:#fff;}
+  /* .sheet is a flex column pinned to the full A4 printable height (297mm page - 8mm top/bottom
+     @page margins = 281mm) regardless of how short the PO is, and .box (the bordered outer frame)
+     is itself a flex column with flex:1, so its border always stretches down to the bottom of that
+     height. The slack between a short item list and that full height is absorbed by #posItemsFiller
+     - a blank row inside the items table itself (set via the script at the end of the page, which
+     measures the actual rendered gap after layout) - so a short PO reads as a longer item list
+     filling the sheet, rather than leaving a dead gap between the PAN line and the signature block. */
+  .sheet{width:100%;margin:0;background:#fff;display:flex;flex-direction:column;min-height:281mm;}
+  .box{flex:1;display:flex;flex-direction:column;}
+  /* On-screen only: show the sheet at realistic A4 proportions (210mm, ~8mm inset to stand in for the
+     @page print margin, which only takes effect once actually printed/PDF'd) centered on the grey
+     canvas, like a real sheet of paper - instead of stretching edge-to-edge of whatever width the
+     browser window happens to be, which made it look like a shrunken strip rather than a full page.
+     Print output is untouched (stays full-bleed into the @page-defined printable area). */
+  <?php if ($preview): ?>
+  @media screen{
+    .sheet{max-width:210mm;margin:16px auto;padding:8mm;box-shadow:0 2px 14px rgba(0,0,0,.2);}
+  }
+  <?php endif; ?>
   .doc-title{text-align:center;font-weight:700;font-size:12.5px;letter-spacing:.5px;padding:3px 8px;}
+  /* A plain table (not flexbox - Dompdf doesn't reliably render display:flex; it was collapsing the
+     logo/brand/title into stacked lines instead of sitting side by side) for the dark letterhead banner. */
+  .doc-letterhead{width:100%;border-collapse:collapse;background:#1c1c1c;border-radius:4px;margin-bottom:8px;}
+  .doc-letterhead td{border:0;padding:8px 14px;color:#fff;vertical-align:middle;}
+  .doc-letterhead .brand-cell{width:1%;white-space:nowrap;}
+  .doc-letterhead .brand-inner{border:0;border-collapse:collapse;}
+  .doc-letterhead .brand-inner td{border:0;padding:0;vertical-align:middle;}
+  .doc-letterhead .sq{width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#ff8a3d,#e8590c);text-align:center;font-size:11px;font-weight:800;color:#fff;}
+  .doc-letterhead .sq img{width:28px;height:28px;object-fit:cover;}
+  .doc-letterhead .brand-label{font-size:15px;font-weight:700;padding-left:8px !important;white-space:nowrap;}
+  .doc-letterhead .doc-title-label{font-size:18px;font-weight:800;letter-spacing:.3px;text-align:right;}
+  @media print{.doc-letterhead{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
   .box{border:1.5pt solid #000;}
   .t{width:100%;border-collapse:collapse;}
-  .t td,.t th{border:1.5pt solid #000;padding:4px 6px;font-size:11px;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;}
+  .t td,.t th{border:1.5pt solid #000;padding:3px 6px;font-size:11px;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;}
   .t th{font-weight:700;text-align:left;background:#f0f0f0;}
   /* The .box div already draws the outer frame, so every row's outer-edge cell suppresses its own
      matching border - otherwise it stacks a second line directly against the box's border. */
@@ -1874,7 +2335,7 @@ function purchasing_po_print(array $p, bool $preview = false): void {
   .meta tr:first-child td{border-top:none;}
   .meta td:first-child{border-left:none;}
   .meta td:last-child{border-right:none;}
-  .footer-note{text-align:center;font-size:9.5px;color:#555;padding:3px 0 0;}
+  .footer-note{text-align:center;font-weight:700;font-size:10.5px;letter-spacing:.3px;color:#000;padding:6px 0 0;}
   @page{size:A4 portrait;margin:8mm;}
   @media print{
     html,body{margin:0;padding:0;background:#fff;}
@@ -1891,7 +2352,15 @@ function purchasing_po_print(array $p, bool $preview = false): void {
     <a href="javascript:window.print()" class="print-btn" style="margin-left:auto">&#128438; Print / Save PDF</a>
   </div>
   <div class="sheet">
-    <div class="doc-title">Purchase Order</div>
+    <table class="doc-letterhead"><tr>
+      <td class="brand-cell">
+        <table class="brand-inner"><tr>
+          <td class="sq"><?php if (!empty($co['logo'])): ?><img src="<?= h($co['logo']) ?>"><?php else: ?><?= h(strtoupper(substr((string)($co['code'] ?? 'TG'), 0, 2))) ?><?php endif; ?></td>
+          <td class="brand-label"><?= h($co['name'] ?? 'Turbo Group ERP') ?></td>
+        </tr></table>
+      </td>
+      <td class="doc-title-label">Purchase Order</td>
+    </tr></table>
     <div class="box">
       <!-- Header: company info left, PO metadata right. The outer .box div already draws the frame,
            so this table's outer-facing cell edges suppress their own border - otherwise each one
@@ -1946,11 +2415,11 @@ function purchasing_po_print(array $p, bool $preview = false): void {
           </td>
         </tr>
       </table>
-      <!-- Items table — grows to fill remaining space; spacer row expands. Its header row's own top
-           border is the single source of the line closing off the header box above (see the hdr-table
-           comment), so it's left enabled here - a "border-top:none" on the <table> itself has no
-           effect (tables carry no visible border of their own, only their cells do). -->
-      <table class="t items-table">
+      <!-- Items table. Its header row's own top border is the single source of the line closing off
+           the header box above (see the hdr-table comment), so it's left enabled here - a
+           "border-top:none" on the <table> itself has no effect (tables carry no visible border of
+           their own, only their cells do). -->
+      <table class="t items-table" id="posItemsTable">
         <thead><tr>
           <th style="width:5%">Sl<br>No</th>
           <th>Description of Goods</th>
@@ -2002,9 +2471,11 @@ function purchasing_po_print(array $p, bool $preview = false): void {
             <td class="right mono"><?= h(indian_number($sgstAmount)) ?></td>
           </tr>
           <?php endif; ?>
-          <!-- Filler row: stretches the items table so the sheet fills to near the bottom of A4 -->
-          <tr>
-            <td colspan="7" style="border-left:none;border-right:none;border-top:none;border-bottom:none;height:<?= $itemSpacerPt ?>pt"></td>
+          <!-- Filler row: height set by the script at the end of the page to whatever's left of the
+               A4 sheet, so the items table itself (not a gap further down the page) absorbs the slack
+               on a short PO. -->
+          <tr id="posItemsFiller">
+            <td colspan="7" style="border-left:none;border-right:none;border-top:none;border-bottom:none;height:0;padding:0"></td>
           </tr>
           <!-- Total row: plain default border on every cell, same reasoning as the CGST/SGST rows above. -->
           <tr>
@@ -2013,13 +2484,27 @@ function purchasing_po_print(array $p, bool $preview = false): void {
             <td colspan="2" class="right" style="white-space:nowrap"><b>Total</b></td>
             <td class="right mono"><b>₹ <?= h(indian_number($grandTotal)) ?></b></td>
           </tr>
+          <?php if ($advanceAmount > 0.005): ?>
+          <tr>
+            <td colspan="4"></td>
+            <td colspan="2" class="right" style="white-space:nowrap">Advance Amount Paid</td>
+            <td class="right mono">− ₹ <?= h(indian_number($advanceAmount)) ?></td>
+          </tr>
+          <tr>
+            <td colspan="4"></td>
+            <td colspan="2" class="right" style="white-space:nowrap"><b>Balance Amount</b></td>
+            <td class="right mono"><b>₹ <?= h(indian_number($balanceAmount)) ?></b></td>
+          </tr>
+          <?php endif; ?>
         </tbody>
       </table>
       <!-- Amount in words. The table above already draws this boundary line (its Total row's own
            bottom border), so both cells here suppress their own top border - a "border-top:none" on
            the <table> tag itself has no effect, since a <table> element has no visible border of its
-           own in this template, only its cells do. -->
-      <table class="t" style="table-layout:fixed">
+           own in this template, only its cells do. Omitted on the receipt preview ($preview), shown
+           only on the PDF/print export. -->
+      <?php if (!$preview): ?>
+      <table class="t" style="table-layout:fixed;page-break-inside:avoid;break-inside:avoid">
         <tr>
           <td style="border-left:none;border-right:none;border-top:none;width:80%">
             <span class="lbl">Amount Chargeable (in words)</span>
@@ -2028,40 +2513,78 @@ function purchasing_po_print(array $p, bool $preview = false): void {
           <td class="right italic" style="border-right:none;border-top:none;vertical-align:bottom;width:20%">E. &amp; O.E.</td>
         </tr>
       </table>
-      <!-- PAN + Jurisdiction -->
+      <?php endif; ?>
+      <!-- PAN -->
       <?php $pan = billing_gstin_pan($co['gstin'] ?? ''); ?>
-      <?php if ($pan || $city !== ''): ?>
-      <table class="t">
-        <?php if ($pan): ?>
-        <tr><td style="border-left:none;border-right:none;border-top:none<?= $city === '' ? ';border-bottom:none' : '' ?>"><span class="lbl">Company's PAN</span> : <b class="mono"><?= h($pan) ?></b></td></tr>
-        <?php endif; ?>
-        <?php if ($city !== ''): ?>
-        <tr><td class="center" style="border-left:none;border-right:none;<?= $pan ? '' : 'border-top:none;' ?>border-bottom:none;font-weight:700;font-size:10.5px;letter-spacing:.3px">SUBJECT TO <?= h(mb_strtoupper($city)) ?> JURISDICTION</td></tr>
-        <?php endif; ?>
+      <?php if ($pan): ?>
+      <table class="t" style="page-break-inside:avoid;break-inside:avoid">
+        <tr><td style="border-left:none;border-right:none;border-top:none;border-bottom:none"><span class="lbl">Company's PAN</span> : <b class="mono"><?= h($pan) ?></b></td></tr>
       </table>
       <?php endif; ?>
-      <!-- Signature section -->
-      <table class="t" style="border-top:none">
+      <!-- Signature section. "Prepared by" / "Verified by" / "Authorised Signatory" are each preceded
+           by a fixed-height blank spacer div so all three labels land on the same line - the third
+           cell's spacer is shortened by the height of its extra "for <company>" line above it, so
+           that line doesn't push its label lower than the other two. Deliberately plain block divs
+           with explicit pixel heights (no %-height/flex trick on the div) - a percentage height on a
+           direct child of a <td> isn't a reliable sizing context across browsers/print engines and
+           was rendering the column divider borders with a visible kink partway down. -->
+      <table class="t" style="border-top:none;page-break-inside:avoid;break-inside:avoid;table-layout:fixed">
         <tr>
-          <td style="width:34%;border-left:none;border-bottom:none;padding:5px 6px;vertical-align:top">
-            <div style="height:50px"></div>
-            <div style="font-size:10.5px">Prepared by</div>
+          <td style="width:34%;border-left:none;padding:9px 6px 6px;vertical-align:top">
+            <div style="height:38px"></div>
+            <div style="font-size:10.5px;line-height:1.3">Prepared by</div>
           </td>
-          <td style="width:33%;border-bottom:none;padding:5px 6px;vertical-align:top">
-            <div style="height:50px"></div>
-            <div style="font-size:10.5px">Verified by</div>
+          <td style="width:33%;border-left:none;padding:9px 6px 6px;vertical-align:top">
+            <div style="height:38px"></div>
+            <div style="font-size:10.5px;line-height:1.3">Verified by</div>
           </td>
-          <td style="width:33%;border-right:none;border-bottom:none;padding:5px 6px;vertical-align:top" class="right">
-            <div style="font-size:10.5px">for <b><?= h($co['name'] ?? '') ?></b></div>
-            <div style="height:50px"></div>
-            <div style="font-size:10.5px">Authorised Signatory</div>
+          <td style="width:33%;border-left:none;border-right:none;padding:9px 6px 6px;vertical-align:top" class="right">
+            <div style="font-size:10.5px;line-height:1.3">for <b><?= h($co['name'] ?? '') ?></b></div>
+            <div style="height:24px"></div>
+            <div style="font-size:10.5px;line-height:1.3">Authorised Signatory</div>
           </td>
         </tr>
       </table>
     </div>
-    <div class="footer-note">This is a Computer Generated Purchase Order</div>
+    <div class="footer-note">SUBJECT TO COIMBATORE JURISDICTION</div>
   </div>
-  <?php if ($preview): ?><script>window.addEventListener('load', function () { window.print(); });</script><?php endif; ?>
+  <script>
+    // Stretches the items table's filler row so the table itself reaches down to the bottom of the
+    // sheet (above the signature block), instead of leaving the slack as a blank gap further down
+    // the page. Measured after layout since it depends on the rendered height of every other row/
+    // table on the sheet, which varies with item count, GST lines, PAN presence, etc.
+    //
+    // Recomputed on 'beforeprint' (not just 'load') because the on-screen layout and the print
+    // layout are different boxes: the @media screen rule gives .sheet its own padding/centering for
+    // the "paper on a desk" preview look, which print doesn't have (print uses the @page margin
+    // instead). A shortfall measured once at 'load', against the smaller screen-mode box, undersizes
+    // the filler for the taller print-mode box, leaving a dead gap between the signature block and
+    // the bottom border once actually printed/PDF'd even though the on-screen preview looked full.
+    function sizePosItemsFiller() {
+      var box = document.querySelector('.box');
+      var filler = document.getElementById('posItemsFiller');
+      if (!box || !filler) return;
+      filler.firstElementChild.style.height = '0px';
+      var sum = 0;
+      box.querySelectorAll(':scope > table').forEach(function (t) { sum += t.getBoundingClientRect().height; });
+      var shortfall = box.getBoundingClientRect().height - sum;
+      if (shortfall > 0) filler.firstElementChild.style.height = shortfall + 'px';
+    }
+    window.addEventListener('beforeprint', sizePosItemsFiller);
+    window.addEventListener('load', function () {
+      sizePosItemsFiller();
+      <?php if ($preview): ?>
+      // Two animation-frame ticks force the browser to fully relayout/repaint after the filler
+      // height change above before print() rasterizes the page - calling print() in the same tick
+      // as the DOM mutation let the print preview (Ctrl+P panel) capture a stale layout pass where
+      // the box's border hadn't grown to match the now-taller items table yet, so the border looked
+      // like it stopped short of the signature row even though the live page was already correct.
+      // The 'beforeprint' listener above then re-measures against the actual print-mode box once
+      // print() below triggers it.
+      requestAnimationFrame(function () { requestAnimationFrame(function () { window.print(); }); });
+      <?php endif; ?>
+    });
+  </script>
 </body></html>
     <?php
     // Preview: show the live HTML page in the browser (working Back link + "Print / Save PDF" button

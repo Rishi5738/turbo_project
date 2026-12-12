@@ -14,6 +14,8 @@ $params = $mat ? core_inspection_params($mat['name'] ?? '') : [];
 $sticky = null; // re-shown spec/actual/result values after a validation error, keyed by parameter index
 if (is_post()) {
     csrf_verify();
+    // No-JS fallback: the <noscript> Load button re-submits with the newly picked material so the
+    // page re-renders with that material's params (JS instead does this via api/reports.php?type=inspectionparams).
     if (post('action') === 'load') redirect(url('reportInspection', ['inspMaterialId' => $selId]));
     if (!$mat) { flash_error('Select a material first'); redirect(url('reportInspection')); }
     $missing = [];
@@ -56,6 +58,7 @@ layout_start('reportInspection');
         <div class="col-3"><label class="form-label">INSPECTOR</label><input class="form-control" name="inspInspector" placeholder="Inspector name" value="<?= h($sticky !== null ? post('inspInspector') : '') ?>"></div>
       </div>
     </div>
+    <div id="inspParamsWrap">
     <?php if ($params): ?>
     <div class="card-pp card-flush">
       <table class="pp-table" style="table-layout:fixed">
@@ -75,13 +78,41 @@ layout_start('reportInspection');
     <?php else: ?>
     <div class="card-pp"><div class="empty-state"><i class="fa-solid fa-inbox"></i>Add a raw material under Inventory to generate an inspection sheet</div></div>
     <?php endif; ?>
+    </div>
     </form>
     <script>
-    document.getElementById('inspMaterial').addEventListener('change', function () {
-      var action = document.createElement('input');
-      action.type = 'hidden'; action.name = 'action'; action.value = 'load';
-      this.form.appendChild(action);
-      this.form.submit();
-    });
+    (function () {
+      var BASE = window.APP_BASE_URL || '';
+      var select = document.getElementById('inspMaterial');
+      var wrap = document.getElementById('inspParamsWrap');
+
+      function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+
+      function buildParamsHtml(params) {
+        if (!params.length) {
+          return '<div class="card-pp"><div class="empty-state"><i class="fa-solid fa-inbox"></i>Add a raw material under Inventory to generate an inspection sheet</div></div>';
+        }
+        var rows = params.map(function (p, i) {
+          return '<tr><td>' + esc(p) + '</td>' +
+            '<td><input class="form-control form-control-sm" name="inspSpec_' + i + '" placeholder="Standard / tolerance"></td>' +
+            '<td><input class="form-control form-control-sm" name="inspActual_' + i + '" placeholder="Measured value"></td>' +
+            '<td><select class="form-select form-select-sm" name="inspResult_' + i + '"><option value="" disabled hidden selected>Select</option><option value="Pass">Pass</option><option value="Fail">Fail</option></select></td></tr>';
+        }).join('');
+        return '<div class="card-pp card-flush"><table class="pp-table" style="table-layout:fixed">' +
+          '<thead><tr><th style="width:22%">Parameter</th><th style="width:28%">Specified / Standard</th><th style="width:28%">Actual Value</th><th style="width:22%">Result</th></tr></thead>' +
+          '<tbody>' + rows + '</tbody></table></div>';
+      }
+
+      if (select) {
+        select.addEventListener('change', function () {
+          var materialId = select.value;
+          if (!materialId) { wrap.innerHTML = buildParamsHtml([]); return; }
+          fetch(BASE + '/api/reports.php?type=inspectionparams&materialId=' + encodeURIComponent(materialId), { credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (data) { wrap.innerHTML = buildParamsHtml(data.params || []); })
+            .catch(function () { wrap.innerHTML = '<div class="card-pp"><div class="empty-state">Could not load checklist parameters.</div></div>'; });
+        });
+      }
+    })();
     </script>
 <?php layout_end();

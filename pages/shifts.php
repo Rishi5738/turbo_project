@@ -88,42 +88,63 @@ layout_start('shifts');
       <?= csrf_field() ?>
       <input type="hidden" name="action" value="save_ot">
       <div class="row g-3">
-        <div class="col-4"><label class="form-label">STANDARD SHIFT HOURS</label><input type="number" class="form-control" name="shiftHours" id="cfgShiftHours" value="<?= h($shiftHours) ?>"></div>
-        <div class="col-4"><label class="form-label">OT MULTIPLIER</label><input type="number" step="0.1" class="form-control" name="otMultiplier" id="cfgOtMult" value="<?= h($otMult) ?>"></div>
-        <div class="col-4 d-flex align-items-end"><button class="btn btn-pp" id="btnSaveOtPolicy" type="submit">Save OT Policy</button></div>
+        <div class="col-5"><label class="form-label">STANDARD SHIFT HOURS</label><input type="number" class="form-control" name="shiftHours" id="cfgShiftHours" value="<?= h($shiftHours) ?>"></div>
+        <div class="col-5"><label class="form-label">OT MULTIPLIER</label><input type="number" step="0.1" class="form-control" name="otMultiplier" id="cfgOtMult" value="<?= h($otMult) ?>"></div>
+        <div class="col-2 d-flex align-items-end"><button class="btn btn-pp" id="btnSaveOtPolicy" type="submit" style="width:100%">Save OT Policy</button></div>
       </div>
       </form>
       <div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:8px"><i class="fa-solid fa-circle-info me-1"></i>Any work beyond <?= h($shiftHours) ?> hrs/day auto-converts to OT at <?= h($otMult) ?>x rate. Configurable per company.</div>
     </div>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="shiftSearch" class="list-search-box" placeholder="Search by shift name…" autocomplete="off"></div>
+      </div>
+    </div></div>
     <div class="card-pp card-flush">
       <h6 style="padding:14px 16px 0"><i class="fa-solid fa-clock"></i> Shift Patterns</h6>
       <table class="pp-table">
         <thead><tr><th style="width:4%">S.No</th><th>Shift Name</th><th>Start</th><th>End</th><th>Duration</th><th>OT Multiplier</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody id="shiftTbody"><tr><td colspan="6"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading shift patterns&hellip;</div></td></tr></tbody>
       </table>
+      <div id="shiftPager"></div>
     </div>
 <script>
 (function () {
   var BASE = window.APP_BASE_URL || '';
   var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('shiftTbody');
+  var pager = ppClientPaginate(document.getElementById('shiftPager'), function (pageItems, start) { render(pageItems, start); });
+  var searchEl = document.getElementById('shiftSearch');
+  var allShifts = [];
 
   function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
   function n(v) { var f = Number(v) || 0; return f === Math.floor(f) ? String(f) : String(f); }
 
+  function applyFilters() {
+    var q = (searchEl.value || '').trim().toLowerCase();
+    var filtered = !q ? allShifts : allShifts.filter(function (s) {
+      return (s.name || '').toLowerCase().indexOf(q) !== -1;
+    });
+    pager.setData(filtered);
+  }
+
+  searchEl.addEventListener('input', applyFilters);
+
   function load() {
     fetch(BASE + '/api/shifts.php', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
-      .then(function (data) { render(data.shiftPatterns || []); })
+      .then(function (data) { allShifts = data.shiftPatterns || []; applyFilters(); })
       .catch(function () {
         tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">Could not load shift patterns.</div></td></tr>';
       });
   }
 
-  function render(list) {
+  function render(list, start) {
     if (!list.length) { tbody.innerHTML = '<tr><td colspan="7"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No shift patterns configured</div></td></tr>'; return; }
     tbody.innerHTML = '';
     list.forEach(function (s, i) {
+      i += start;
       var viewUrl = BASE + '/pages/shiftdetail.php?id=' + encodeURIComponent(s.id);
       var editUrl = BASE + '/pages/shiftform.php?id=' + encodeURIComponent(s.id);
       var tr = document.createElement('tr');

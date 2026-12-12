@@ -11,7 +11,9 @@ if (is_post() && post('action') === 'ms_receive_goods') {
     $quantities = is_array($_POST['recvQty'] ?? null) ? array_map('floatval', $_POST['recvQty']) : [];
     try {
         $res = ms_receive_goods($m['id'], $quantities, (string)post('date'), (string)post('invoiceNo'), (string)post('remarks'), (string)post('receivedBy'));
-        flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . ' Kg.');
+        $msDetailUnits = array_unique(array_map(fn($l) => (string)($l['unit'] ?? 'Kg'), ms_line_items($m)));
+        $msDetailUnit = count($msDetailUnits) === 1 ? $msDetailUnits[0] : 'Kg';
+        flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . ' ' . $msDetailUnit . '.');
     } catch (Throwable $ex) {
         flash_error($ex->getMessage());
     }
@@ -45,10 +47,9 @@ layout_start('materialsupply');
         <div><h3>Material Supply Entry &mdash; <?= h($m['id']) ?></h3><div class="desc"><?= h(fmt_date($m['date'] ?? '')) ?> &middot; <?= h($co['name']) ?></div></div>
       </div>
       <div class="page-head-right d-flex gap-2 flex-wrap">
-        <?php if ($isCustomerSourced && $msStatus !== 'received'): ?>
+        <?php if ($isCustomerSourced && $msStatus !== 'received' && $msStatus !== 'completed'): ?>
         <button type="button" class="btn btn-pp" id="msdOpenReceiveBtn"><i class="fa-solid fa-truck-ramp-box me-1"></i>Receive Goods</button>
         <?php endif; ?>
-        <a class="btn-soft" href="<?= h(url('materialsupplyform', ['id' => $m['id']])) ?>" style="text-decoration:none"><i class="fa-solid fa-pen me-1"></i>Edit Entry</a>
       </div>
     </div>
     <div class="card-pp">
@@ -61,13 +62,13 @@ layout_start('materialsupply');
           </h5>
           <div style="font-size:12.5px;color:var(--pp-stone-500);display:flex;align-items:center;flex-wrap:wrap;gap:6px">
             <span><?= $src === 'Customer' ? 'Customer:' : 'Vendor:' ?></span>
-            <span style="color:var(--pp-stone-800);font-weight:600;"><?= h($party['name'] ?? '-') ?></span>
+            <span style="color:#1C1917;font-weight:600;"><?= h($party['name'] ?? '-') ?></span>
           </div>
         </div>
         <?php if ($linkedSo): ?>
         <div style="font-size:12.5px;color:var(--pp-stone-500);display:flex;align-items:center;flex-wrap:wrap;gap:6px">
           <span>SO No. / Customer:</span>
-          <span style="color:var(--pp-stone-800);font-weight:600;"><a href="<?= h(url('saleorderdetail', ['id' => $linkedSo['id']])) ?>" style="color:inherit;text-decoration:none" class="mono"><?= h($linkedSo['id']) ?></a><?= ($party['name'] ?? '') !== '' ? ' &mdash; ' . h($party['name']) : '' ?></span>
+          <span style="color:#1C1917;font-weight:600;"><a href="<?= h(url('saleorderdetail', ['id' => $linkedSo['id']])) ?>" style="color:inherit;text-decoration:none" class="mono"><?= h($linkedSo['id']) ?></a><?= ($party['name'] ?? '') !== '' ? ' &mdash; ' . h($party['name']) : '' ?></span>
         </div>
         <?php endif; ?>
       </div>
@@ -81,9 +82,9 @@ layout_start('materialsupply');
         <?= purchasing_field('Date', '<div style="font-weight:600">' . h(fmt_date($m['date'] ?? '')) . '</div>') ?>
         <?php if ($linkedSo): ?>
         <?= purchasing_field('Sale Order', '<a href="' . h(url('saleorderdetail', ['id' => $linkedSo['id']])) . '" class="mono" style="font-weight:700">' . h($linkedSo['id']) . '</a>') ?>
-        <?= purchasing_field('Customer', '<div style="font-weight:600;color:var(--pp-stone-800)">' . h($party['name'] ?? '-') . '</div>') ?>
+        <?= purchasing_field('Customer', '<div style="font-weight:600;color:#1C1917">' . h($party['name'] ?? '-') . '</div>') ?>
         <?php else: ?>
-        <?= purchasing_field(($src === 'Customer' ? 'Customer' : 'Vendor') . ' (Party Name)', '<div style="font-weight:600;color:var(--pp-stone-800)">' . h($party['name'] ?? '-') . '</div>') ?>
+        <?= purchasing_field(($src === 'Customer' ? 'Customer' : 'Vendor') . ' (Party Name)', '<div style="font-weight:600;color:#1C1917">' . h($party['name'] ?? '-') . '</div>') ?>
         <?php endif; ?>
         <?= purchasing_field('Linked Job Card', $linkedJc ? '<a href="' . h(url('jobcarddetail', ['id' => $linkedJc['id']])) . '" class="mono" style="font-weight:700">' . h($linkedJc['id']) . ' &mdash; ' . h($linkedJc['item'] ?? '') . '</a>' : '<div>-</div>') ?>
         <?= purchasing_field('Remarks', '<div>' . h(($m['remarks'] ?? '') ?: '-') . '</div>', 'col-sm-12') ?>
@@ -104,12 +105,24 @@ layout_start('materialsupply');
       </tbody></table>
       </div>
     </div>
-    <?php $msGrnRows = db_where('msGrn', 'materialSupplyId', $m['id']); usort($msGrnRows, fn($a, $b) => strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? ''))); ?>
+    <?php
+    // A partial "Store Inventory" split row ("<id>-stored-N", see ms_grn_store_partial()) is never a
+    // receipt anyone logged - it's left off this list the same way it's left off the GRN module's own
+    // Goods Receipts list (pages/grn.php).
+    $msGrnRows = array_values(array_filter(db_where('msGrn', 'materialSupplyId', $m['id']), fn($g) => !str_contains((string)($g['id'] ?? ''), '-stored-')));
+    usort($msGrnRows, fn($a, $b) => strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? ''))); ?>
     <?php if ($msGrnRows): ?>
     <div class="card-pp card-flush">
       <h6 style="padding:16px 20px 0"><i class="fa-solid fa-truck-ramp-box"></i> Goods Receipts</h6>
       <table class="pp-table"><thead><tr><th>GRN No.</th><th>Date</th><th>Item</th><th style="text-align:right">Qty</th><th style="text-align:right">Returned</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead><tbody>
-        <?php foreach ($msGrnRows as $g): $stocked = ($g['status'] ?? 'pending_stock') === 'stocked'; $gCompleted = $stocked || (float)($g['qty'] ?? 0) <= 0.0001; ?>
+        <?php foreach ($msGrnRows as $g):
+            $stocked = ($g['status'] ?? 'pending_stock') === 'stocked';
+            // This row's own 'qty' is always its fixed original received amount (never mutated by a
+            // return or a store - see ms_grn_deduct()/ms_grn_store_partial()), so completion is derived
+            // the same way the GRN list's own $msCompleted is (pages/grn.php).
+            $gRemaining = round((float)($g['qty'] ?? 0) - (float)($g['returnedQty'] ?? 0) - (float)($g['storedQtyTotal'] ?? 0), 3);
+            $gCompleted = $stocked || $gRemaining <= 0.0001;
+        ?>
         <tr><td class="mono" style="font-weight:600"><?= h($g['id'] ?? '') ?></td>
           <td><?= h(!empty($g['date']) ? fmt_date($g['date']) : '-') ?></td>
           <td><?= h($g['item'] ?? '') ?></td>
@@ -141,7 +154,7 @@ layout_start('materialsupply');
     <?php if ($isCustomerSourced): ?>
     <!-- Receive Goods Modal -->
     <div id="msdReceiveModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:#fff;">
+      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:var(--pp-card);">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0;font-weight:700;display:flex;align-items:center;gap:8px;">
             <i class="fa-solid fa-truck-ramp-box" style="color:var(--pp-blue)"></i> Receive Goods

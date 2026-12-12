@@ -8,11 +8,10 @@ require_login();
 
 $co = current_company();
 $allSos = db_scoped('saleOrders');
-$invoicedSoIds = [];
-foreach (db_scoped('invoices') as $inv) {
-    if (!empty($inv['soId'])) $invoicedSoIds[$inv['soId']] = true;
-}
-$sos = array_values(array_filter($allSos, fn($s) => empty($invoicedSoIds[$s['id']])));
+// A Sale Order stays available here as long as it still has at least one billable line that hasn't
+// been invoiced yet (sales_so_remaining_lines()) - it can be invoiced across more than one invoice
+// over time, by leaving a line's checkbox unticked to bill it on a later invoice instead.
+$sos = array_values(array_filter($allSos, fn($s) => sales_so_remaining_lines($s) !== []));
 
 $selSoId = get('invoiceSoId');
 if (!$selSoId && !empty($sos)) {
@@ -27,14 +26,14 @@ foreach ($allSos as $s) {
 // job-work - material/unit/qty only, no item/hsn/rate) aren't a billable item; they're already
 // reflected separately below via the MATERIAL COST (linked Material Supply) field, so they're
 // excluded here rather than showing up as a blank, zero-rate Line Item row.
-$sales_billable_lines = fn(array $s) => array_values(array_filter(sales_line_items($s), fn($l) => ($l['type'] ?? 'company') !== 'customer'));
 $invLineFields = fn(array $l) => [
-    'item' => $l['item'] ?? '', 'hsn' => $l['hsn'] ?? '', 'drawingNo' => $l['drawingNo'] ?? '',
+    'item' => $l['item'] ?? '', 'hsn' => $l['hsn'] ?? '', 'drawingNo' => $l['drawingNo'] ?? '', 'clientPO' => $l['clientPO'] ?? '',
     'qty' => $l['qty'] ?? 0, 'unit' => $l['unit'] ?? '', 'rate' => $l['rate'] ?? 0, 'gstPct' => $l['gstPct'] ?? 0,
+    'origIndex' => $l['origIndex'],
 ];
 
 $advanceReceived = $selSo ? (float)($selSo['advanceReceived'] ?? 0) : 0;
-$selLines = $selSo ? array_map($invLineFields, $sales_billable_lines($selSo)) : [];
+$selLines = $selSo ? array_map($invLineFields, sales_so_remaining_lines($selSo)) : [];
 $f = [
     'soId' => $selSoId ?: '',
     'billNo' => 'INV-' . $co['code'] . '-' . billing_next_inv_number(),
@@ -44,10 +43,10 @@ $f = [
 $soUnitOptions = stock_unit_options();
 
 $soMap = [];
-foreach ($allSos as $s) {
+foreach ($sos as $s) {
     $adv = (float)($s['advanceReceived'] ?? 0);
     $soMap[$s['id']] = [
-        'lines' => array_map($invLineFields, $sales_billable_lines($s)),
+        'lines' => array_map($invLineFields, sales_so_remaining_lines($s)),
         'advanceReceived' => $adv, 'advanceReceivedFmt' => inr($adv),
     ];
 }
@@ -66,7 +65,7 @@ layout_start('invoices');
                 <option value="<?= h($s['id']) ?>"<?= $s['id'] === $f['soId'] ? ' selected' : '' ?>><?= h($s['id']) ?> — <?= h($s['item'] ?? '') ?> (Qty: <?= h($s['qty'] ?? 0) ?>, Subtotal: <?= h(inr(sales_subtotal($s))) ?>)</option>
               <?php endforeach; ?>
               <?php if (!$sos): ?>
-                <option value="">All sale orders have already had invoices generated</option>
+                <option value="">Every sale order has already been fully invoiced</option>
               <?php endif; ?>
             </select>
           </div>
@@ -77,15 +76,18 @@ layout_start('invoices');
             <div class="table-responsive">
               <table class="pp-table" id="invLineItemsTable">
                 <thead><tr>
-                  <th>Item</th><th style="width:95px">HSN</th><th style="width:100px">Drawing No</th><th style="width:75px">Qty</th>
+                  <th style="width:36px;text-align:center;vertical-align:middle"><input type="checkbox" class="inv-line-checkbox" id="invLineSelectAll" checked></th>
+                  <th>Item</th><th style="width:95px">HSN</th><th style="width:100px">Drawing No</th><th style="width:110px">Client PO No.</th><th style="width:75px">Qty</th>
                   <th style="width:90px">Unit</th><th style="width:110px">Rate (₹)</th><th style="width:95px">GST %</th><th style="width:130px;text-align:right">Amount</th>
                 </tr></thead>
                 <tbody id="invLineItemsBody">
                   <?php foreach ($selLines as $l): ?>
-                  <tr class="inv-line-row">
+                  <tr class="inv-line-row" data-orig-index="<?= h($l['origIndex']) ?>">
+                    <td style="text-align:center;vertical-align:middle"><input type="checkbox" class="inv-line-checkbox inv-line-include" checked></td>
                     <td><input class="form-control inv-line-item" name="invLineItem[]" maxlength="150" value="<?= h($l['item']) ?>"></td>
                     <td><input class="form-control mono inv-line-hsn" name="invLineHsn[]" maxlength="20" value="<?= h($l['hsn']) ?>"></td>
                     <td><input class="form-control inv-line-drawing" name="invLineDrawing[]" maxlength="100" value="<?= h($l['drawingNo']) ?>"></td>
+                    <td><input class="form-control mono inv-line-clientpo" name="invLineClientPO[]" maxlength="100" value="<?= h($l['clientPO']) ?>"></td>
                     <td><input type="number" step="any" min="0" class="form-control inv-line-qty" name="invLineQty[]" value="<?= h($l['qty']) ?>"></td>
                     <td><select class="form-select inv-line-unit" name="invLineUnit[]"><option value="" <?= $l['unit'] === '' ? 'selected' : '' ?>>—</option><?= options_html($soUnitOptions, $l['unit']) ?></select></td>
                     <td><input type="number" step="any" min="0" class="form-control inv-line-rate" name="invLineRate[]" value="<?= h($l['rate']) ?>"></td>
@@ -161,18 +163,24 @@ layout_start('invoices');
 
       function recalcLines() {
         // Each line's own GST % drives its own CGST/SGST split (same pattern as the Sale Order form) -
-        // the invoice is no longer forced to a single flat rate across every line.
+        // the invoice is no longer forced to a single flat rate across every line. Only checked
+        // (inv-line-include) rows count toward the totals or the amount shown - an unchecked row is
+        // excluded from the invoice entirely, same as it will be on submit.
         var itemAmount = 0, cgstAmt = 0, sgstAmt = 0;
         lineBody.querySelectorAll('tr.inv-line-row').forEach(function (tr) {
+          var included = tr.querySelector('.inv-line-include').checked;
+          tr.style.opacity = included ? '' : '0.45';
           var qty = parseFloat(tr.querySelector('.inv-line-qty').value) || 0;
           var rate = parseFloat(tr.querySelector('.inv-line-rate').value) || 0;
           var lineGstPct = parseFloat(tr.querySelector('.inv-line-gst').value) || 0;
           var lineTotal = qty * rate;
           var halfGst = lineGstPct / 2;
-          itemAmount += lineTotal;
-          cgstAmt += lineTotal * halfGst / 100;
-          sgstAmt += lineTotal * halfGst / 100;
-          tr.querySelector('.inv-line-amount').textContent = fmtInr(lineTotal + lineTotal * lineGstPct / 100);
+          if (included) {
+            itemAmount += lineTotal;
+            cgstAmt += lineTotal * halfGst / 100;
+            sgstAmt += lineTotal * halfGst / 100;
+          }
+          tr.querySelector('.inv-line-amount').textContent = included ? fmtInr(lineTotal + lineTotal * lineGstPct / 100) : '—';
         });
 
         var advance = rawNum(advanceInput);
@@ -211,15 +219,26 @@ layout_start('invoices');
       }
 
       function lineRowHtml(l) {
-        return '<tr class="inv-line-row">' +
+        return '<tr class="inv-line-row" data-orig-index="' + l.origIndex + '">' +
+          '<td style="text-align:center;vertical-align:middle"><input type="checkbox" class="inv-line-checkbox inv-line-include" checked></td>' +
           '<td><input class="form-control inv-line-item" name="invLineItem[]" maxlength="150" value="' + escapeHtml(l.item) + '"></td>' +
           '<td><input class="form-control mono inv-line-hsn" name="invLineHsn[]" maxlength="20" value="' + escapeHtml(l.hsn) + '"></td>' +
           '<td><input class="form-control inv-line-drawing" name="invLineDrawing[]" maxlength="100" value="' + escapeHtml(l.drawingNo) + '"></td>' +
+          '<td><input class="form-control mono inv-line-clientpo" name="invLineClientPO[]" maxlength="100" value="' + escapeHtml(l.clientPO) + '"></td>' +
           '<td><input type="number" step="any" min="0" class="form-control inv-line-qty" name="invLineQty[]" value="' + (l.qty || 0) + '"></td>' +
           '<td><select class="form-select inv-line-unit" name="invLineUnit[]">' + unitOptionsHtml(l.unit || '') + '</select></td>' +
           '<td><input type="number" step="any" min="0" class="form-control inv-line-rate" name="invLineRate[]" value="' + (l.rate || 0) + '"></td>' +
           '<td><select class="form-select inv-line-gst" name="invLineGst[]">' + gstOptionsHtml(l.gstPct || 0) + '</select></td>' +
           '<td class="mono inv-line-amount" style="text-align:right">₹ 0.00</td></tr>';
+      }
+
+      var selectAll = document.getElementById('invLineSelectAll');
+      function syncSelectAllState() {
+        if (!selectAll) return;
+        var boxes = lineBody.querySelectorAll('.inv-line-include');
+        var checkedCount = lineBody.querySelectorAll('.inv-line-include:checked').length;
+        selectAll.checked = boxes.length > 0 && checkedCount === boxes.length;
+        selectAll.indeterminate = checkedCount > 0 && checkedCount < boxes.length;
       }
 
       function syncSoDetails() {
@@ -228,18 +247,28 @@ layout_start('invoices');
         if (d) {
           lineBody.innerHTML = (d.lines || []).map(lineRowHtml).join('');
           if (advanceInput) advanceInput.value = (Number(d.advanceReceived) || 0) > 0 ? d.advanceReceivedFmt : '';
+          syncSelectAllState();
           recalcLines();
         }
       }
       if (soSelect) {
         soSelect.addEventListener('change', syncSoDetails);
       }
+      if (selectAll) {
+        selectAll.addEventListener('change', function () {
+          lineBody.querySelectorAll('.inv-line-include').forEach(function (cb) { cb.checked = selectAll.checked; });
+          syncSelectAllState();
+          recalcLines();
+        });
+      }
       lineBody.addEventListener('input', function (e) {
         if (e.target.classList.contains('inv-line-qty') || e.target.classList.contains('inv-line-rate')) recalcLines();
       });
       lineBody.addEventListener('change', function (e) {
-        if (e.target.classList.contains('inv-line-gst') || e.target.classList.contains('inv-line-unit')) recalcLines();
+        if (e.target.classList.contains('inv-line-include')) { syncSelectAllState(); recalcLines(); }
+        else if (e.target.classList.contains('inv-line-gst') || e.target.classList.contains('inv-line-unit')) recalcLines();
       });
+      syncSelectAllState();
       recalcLines();
 
       function showError(msg) {
@@ -254,16 +283,22 @@ layout_start('invoices');
         var fd = new FormData(form);
         var lineItems = [];
         lineBody.querySelectorAll('tr.inv-line-row').forEach(function (tr) {
+          if (!tr.querySelector('.inv-line-include').checked) return;
           var item = tr.querySelector('.inv-line-item').value.trim();
           var hsn = tr.querySelector('.inv-line-hsn').value.trim();
           var drawingNo = tr.querySelector('.inv-line-drawing').value.trim();
+          var clientPO = tr.querySelector('.inv-line-clientpo').value.trim();
           var qty = tr.querySelector('.inv-line-qty').value.trim();
           var unit = tr.querySelector('.inv-line-unit').value;
           var rate = tr.querySelector('.inv-line-rate').value.trim();
           var gstPct = tr.querySelector('.inv-line-gst').value;
           if (item === '' && qty === '' && rate === '') return;
-          lineItems.push({ item: item, hsn: hsn, drawingNo: drawingNo, qty: qty, unit: unit, rate: rate, gstPct: gstPct });
+          lineItems.push({ item: item, hsn: hsn, drawingNo: drawingNo, clientPO: clientPO, qty: qty, unit: unit, rate: rate, gstPct: gstPct, origIndex: tr.dataset.origIndex });
         });
+        if (!lineItems.length) {
+          showError('Select at least one line item to include in the invoice.');
+          return;
+        }
         var payload = {
           soId: fd.get('soId') || '',
           billNo: fd.get('billNo') || '',

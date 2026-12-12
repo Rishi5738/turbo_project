@@ -461,6 +461,12 @@
         err = label + ' must be exactly 6 digits';
       }
     }
+    // Check State: must match a known state from the list
+    else if (el.dataset.combobox === 'state') {
+      if (val !== '' && ALL_STATES.indexOf(val) === -1) {
+        err = 'Please select a valid ' + label + ' from the list';
+      }
+    }
     // Check Integer Quantity Fields
     else if (el.type === 'number' && (el.name.indexOf('qty') > -1 || el.name.indexOf('quantity') > -1 || el.step === '1')) {
       if (val !== '' && (!/^\d+$/.test(val) || parseInt(val, 10) < 0)) {
@@ -551,8 +557,13 @@
   function positionCombobox(input, panel) {
     var r = input.getBoundingClientRect();
     var below = window.innerHeight - r.bottom;
-    panel.style.width = Math.max(r.width, 220) + 'px';
-    panel.style.left = r.left + 'px';
+    var margin = 12;
+    var width = Math.min(Math.max(r.width, 220), window.innerWidth - margin * 2);
+    panel.style.width = width + 'px';
+    var left = r.left;
+    if (left + width > window.innerWidth - margin) left = window.innerWidth - margin - width;
+    if (left < margin) left = margin;
+    panel.style.left = left + 'px';
     panel.style.maxHeight = '';
     var h = 260;
     if (below < h + 12 && r.top > below) {
@@ -848,6 +859,8 @@
             clearFieldError(relSt);
           }
         }
+      } else if (type === 'state') {
+        validateField(el, true);
       }
     });
   }
@@ -977,7 +990,7 @@
           if (i < parts.length - 1) {
             var span = document.createElement('span');
             span.className = 'req-star text-danger';
-            span.style.color = '#dc2626';
+            span.style.color = '#F87171';
             span.style.fontWeight = '600';
             span.style.marginLeft = '2px';
             span.textContent = '*';
@@ -1001,7 +1014,7 @@
       if (ctrlLbl && !ctrlLbl.textContent.includes('*')) {
         var reqSpan = document.createElement('span');
         reqSpan.className = 'req-star text-danger';
-        reqSpan.style.color = '#dc2626';
+        reqSpan.style.color = '#F87171';
         reqSpan.style.fontWeight = '600';
         reqSpan.style.marginLeft = '2px';
         reqSpan.textContent = ' *';
@@ -1047,6 +1060,8 @@
   window.PPValidator = {
     validateField: validateField,
     scanAndInit: scanAndInit,
+    showFieldError: showFieldError,
+    clearFieldError: clearFieldError,
     STATES_DATA: STATES_DATA,
     ALL_STATES: ALL_STATES
   };

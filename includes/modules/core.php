@@ -14,7 +14,6 @@ function core_report_list(): array {
         ['id' => 'reportCycleTime', 'label' => 'Cycle Time Report', 'icon' => 'fa-stopwatch', 'desc' => 'Operation, Quantity, Actual vs Expected Production', 'onlyForge' => true],
         ['id' => 'reportToolBased', 'label' => 'Tool-Based Report', 'icon' => 'fa-screwdriver-wrench', 'desc' => 'Stock &amp; life status of every tool', 'onlyForge' => true],
         ['id' => 'reportToolLife', 'label' => 'Tool Life Monitoring', 'icon' => 'fa-hourglass-half', 'desc' => 'Tools tracked against rated life, most worn first', 'onlyForge' => true],
-        ['id' => 'inspectionsheet', 'label' => 'Inspection Sheet', 'icon' => 'fa-clipboard-check', 'desc' => 'Every saved inspection record, newest first'],
     ];
 }
 
@@ -30,16 +29,20 @@ function core_report_cards(bool $isForge): string {
     return $html . '</div>';
 }
 
-/** Legacy stageTrackHtml(). */
+/** Legacy stageTrackHtml(). Mirrors production_stage_track() (includes/modules/production.php),
+ *  including treating a job card dispatched via the Finished Goods Stock skip shortcut
+ *  (jc_dispatched_via_skip(), includes/data.php) as having every earlier stage complete too, so the
+ *  dashboard mini-list's dots don't disagree with the job card detail page's own track. */
 function core_stage_track(array $jc): string {
     $stages = stages();
+    $lastIdx = count($stages) - 1;
+    $showSkipped = jc_dispatched_via_skip($jc);
     $html = '<div class="stage-track">';
     foreach ($stages as $i => $s) {
-        $st = $jc['stages'][$s]['status'] ?? '';
-        $prev = $i > 0 ? ($jc['stages'][$stages[$i - 1]]['status'] ?? '') : '';
-        $done = $st === 'done';
+        $done = (($jc['stages'][$s]['status'] ?? '') === 'done') || ($showSkipped && $i < $lastIdx);
+        $prevDone = $i > 0 && ((($jc['stages'][$stages[$i - 1]]['status'] ?? '') === 'done') || ($showSkipped && $i - 1 < $lastIdx));
         $dotCls = $done ? 'done' : ($i === (int)($jc['currentStage'] ?? 0) ? 'active' : '');
-        $rowCls = ($prev === 'done' ? ' line-l-done' : '') . ($done ? ' line-r-done' : '');
+        $rowCls = ($prevDone ? ' line-l-done' : '') . ($done ? ' line-r-done' : '');
         $content = $done ? '<i class="fa-solid fa-check"></i>' : ($i + 1);
         $html .= '<div class="stage-col"><div class="stage-dot-row' . $rowCls . '"><div class="stage-dot ' . $dotCls . '" title="' . h($s) . '">' . $content . '</div></div>'
             . '<div class="stage-label">' . h(explode(' ', $s)[0]) . '</div></div>';
@@ -49,12 +52,11 @@ function core_stage_track(array $jc): string {
 
 function core_jc_mini_list(array $list): string {
     if (!$list) return '<div class="empty-state"><i class="fa-solid fa-inbox"></i>No job cards</div>';
-    $stages = stages();
     $html = '';
     foreach ($list as $j) {
         $html .= '<div class="mb-3 pb-3" style="border-bottom:1px solid var(--pp-stone-100)"><div class="d-flex justify-content-between mb-1">'
             . '<div><a href="' . h(url('jobcarddetail', ['id' => $j['id']])) . '" style="color:inherit;text-decoration:none"><b style="font-size:12.8px">' . h($j['id']) . '</b></a> <span style="color:var(--pp-stone-500);font-size:12px">— ' . h($j['item'] ?? '') . ' (' . h($j['qty'] ?? 0) . ' pcs)</span></div>'
-            . '<span class="badge-pp badge-orange">' . h($stages[(int)($j['currentStage'] ?? 0)] ?? '') . '</span></div>'
+            . '<span class="badge-pp badge-orange">' . h(jc_display_stage_name($j)) . '</span></div>'
             . core_stage_track($j) . '</div>';
     }
     return $html;
@@ -78,10 +80,12 @@ function core_pb_mini_list(array $list): string {
 
 /**
  * The Dashboard's Daily/Monthly/Yearly filter, resolved from GET params (dashPeriod=daily|monthly|yearly,
- * plus dashDate/dashMonth/dashYear for the picker matching the active mode). Defaults to the current
- * month when nothing (or something invalid) is selected, matching the dashboard's previous fixed behavior.
- * 'bucket' says how core_dashboard_metrics() should group entries for the trend chart: by day for
- * daily/monthly (a single day only has one day anyway), by month when viewing a whole year.
+ * plus a From/To pair sized to the active mode: dashDateFrom/dashDateTo for Daily, dashMonthFrom/dashMonthTo
+ * for Monthly, dashYearFrom/dashYearTo for Yearly). Defaults to the current month when nothing (or
+ * something invalid) is selected, matching the dashboard's previous fixed behavior.
+ * 'bucket' says how core_dashboard_metrics() should group entries for the trend chart: by day for a
+ * short span, by month once the From/To span exceeds ~2 months (so a wide range doesn't flood the chart
+ * with one point per day).
  */
 function core_dashboard_period(): array {
     $type = get('dashPeriod', 'monthly');
@@ -89,23 +93,64 @@ function core_dashboard_period(): array {
     $today = today();
 
     if ($type === 'daily') {
-        $d = get('dashDate', $today);
-        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) || !strtotime($d)) $d = $today;
-        return ['type' => 'daily', 'from' => $d, 'to' => $d, 'bucket' => 'day', 'label' => fmt_date($d),
-            'dateVal' => $d, 'monthVal' => substr($d, 0, 7), 'yearVal' => substr($d, 0, 4)];
+        $from = get('dashDateFrom', $today);
+        $to = get('dashDateTo', $today);
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !strtotime($from)) $from = $today;
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || !strtotime($to)) $to = $today;
+        if ($to < $from) $to = $from;
+        $label = $from === $to ? fmt_date($from) : (fmt_date($from) . ' - ' . fmt_date($to));
+        return ['type' => 'daily', 'from' => $from, 'to' => $to, 'bucket' => core_dashboard_bucket($from, $to), 'label' => $label,
+            'dateFromVal' => $from, 'dateToVal' => $to, 'monthFromVal' => substr($today, 0, 7), 'monthToVal' => substr($today, 0, 7),
+            'yearFromVal' => substr($today, 0, 4), 'yearToVal' => substr($today, 0, 4)];
     }
     if ($type === 'yearly') {
-        $y = get('dashYear', substr($today, 0, 4));
-        if (!preg_match('/^\d{4}$/', $y)) $y = substr($today, 0, 4);
-        return ['type' => 'yearly', 'from' => $y . '-01-01', 'to' => $y . '-12-31', 'bucket' => 'month', 'label' => $y,
-            'dateVal' => $today, 'monthVal' => $y . '-01', 'yearVal' => $y];
+        // The year picker (pp-cal, data-cal-precision="year") submits a full "YYYY-01-01" date -
+        // just the leading 4 digits are the year.
+        $yFrom = substr((string)get('dashYearFrom', ''), 0, 4);
+        $yTo = substr((string)get('dashYearTo', ''), 0, 4);
+        if (!preg_match('/^\d{4}$/', $yFrom)) $yFrom = substr($today, 0, 4);
+        if (!preg_match('/^\d{4}$/', $yTo)) $yTo = substr($today, 0, 4);
+        if ($yTo < $yFrom) $yTo = $yFrom;
+        $from = $yFrom . '-01-01'; $to = $yTo . '-12-31';
+        $label = $yFrom === $yTo ? $yFrom : ($yFrom . ' - ' . $yTo);
+        return ['type' => 'yearly', 'from' => $from, 'to' => $to, 'bucket' => 'month', 'label' => $label,
+            'dateFromVal' => $today, 'dateToVal' => $today, 'monthFromVal' => substr($today, 0, 7), 'monthToVal' => substr($today, 0, 7),
+            'yearFromVal' => $yFrom, 'yearToVal' => $yTo];
     }
-    $mo = get('dashMonth', substr($today, 0, 7));
-    if (!preg_match('/^\d{4}-\d{2}$/', $mo) || !strtotime($mo . '-01')) $mo = substr($today, 0, 7);
-    $from = $mo . '-01';
-    $to = date('Y-m-t', strtotime($from));
-    return ['type' => 'monthly', 'from' => $from, 'to' => $to, 'bucket' => 'day', 'label' => date('F Y', strtotime($from)),
-        'dateVal' => $today, 'monthVal' => $mo, 'yearVal' => substr($mo, 0, 4)];
+    // The month picker (pp-cal, data-cal-precision="month") submits a full "YYYY-MM-01" date -
+    // just the leading 7 chars are the year-month.
+    $moFrom = substr((string)get('dashMonthFrom', ''), 0, 7);
+    $moTo = substr((string)get('dashMonthTo', ''), 0, 7);
+    if (!preg_match('/^\d{4}-\d{2}$/', $moFrom) || !strtotime($moFrom . '-01')) $moFrom = substr($today, 0, 7);
+    if (!preg_match('/^\d{4}-\d{2}$/', $moTo) || !strtotime($moTo . '-01')) $moTo = substr($today, 0, 7);
+    if ($moTo < $moFrom) $moTo = $moFrom;
+    $from = $moFrom . '-01';
+    $to = date('Y-m-t', strtotime($moTo . '-01'));
+    $label = $moFrom === $moTo ? date('F Y', strtotime($from)) : (date('M Y', strtotime($from)) . ' - ' . date('M Y', strtotime($to)));
+    return ['type' => 'monthly', 'from' => $from, 'to' => $to, 'bucket' => core_dashboard_bucket($from, $to), 'label' => $label,
+        'dateFromVal' => $today, 'dateToVal' => $today, 'monthFromVal' => $moFrom, 'monthToVal' => $moTo,
+        'yearFromVal' => substr($moFrom, 0, 4), 'yearToVal' => substr($moTo, 0, 4)];
+}
+
+/** Day bucket for a short From/To span, month bucket once it exceeds ~2 months (keeps the trend chart readable). */
+function core_dashboard_bucket(string $from, string $to): string {
+    $days = (strtotime($to) - strtotime($from)) / 86400;
+    return $days > 60 ? 'month' : 'day';
+}
+
+/** Good-unit entries (Final Inspection for Forge, Finishing for Plastic), each ['date' => Y-m-d, 'qty' => float]. */
+function core_dashboard_entries(bool $isForge, array $jc, array $pb): array {
+    $entries = [];
+    if ($isForge) {
+        foreach ($jc as $j) foreach ($j['stages']['Final Inspection']['entries'] ?? [] as $e) {
+            $entries[] = ['date' => $e['date'] ?? '', 'qty' => (float)($e['qtyPassed'] ?? 0)];
+        }
+    } else {
+        foreach ($pb as $p) foreach ($p['finishingEntries'] ?? [] as $e) {
+            $entries[] = ['date' => $e['date'] ?? '', 'qty' => (float)($e['qtyFinished'] ?? 0)];
+        }
+    }
+    return $entries;
 }
 
 /** Legacy computeDashboardMetrics(): good-unit totals bucketed by day (or by month, for a Yearly
@@ -117,16 +162,7 @@ function core_dashboard_metrics(array $period): array {
     $daily = [];
     $total = 0;
     $from = $period['from']; $to = $period['to']; $byMonth = ($period['bucket'] ?? 'day') === 'month';
-    $entries = [];
-    if ($isForge) {
-        foreach ($jc as $j) foreach ($j['stages']['Final Inspection']['entries'] ?? [] as $e) {
-            $entries[] = ['date' => $e['date'] ?? '', 'qty' => (float)($e['qtyPassed'] ?? 0)];
-        }
-    } else {
-        foreach ($pb as $p) foreach ($p['finishingEntries'] ?? [] as $e) {
-            $entries[] = ['date' => $e['date'] ?? '', 'qty' => (float)($e['qtyFinished'] ?? 0)];
-        }
-    }
+    $entries = core_dashboard_entries($isForge, $jc, $pb);
     foreach ($entries as $e) {
         $d = $e['date'];
         if ($d === '' || $d < $from || $d > $to) continue;
@@ -135,7 +171,55 @@ function core_dashboard_metrics(array $period): array {
         $total += $e['qty'];
     }
     ksort($daily);
-    return ['isForge' => $isForge, 'jc' => $jc, 'pb' => $pb, 'daily' => $daily, 'dates' => array_map('strval', array_keys($daily)), 'total' => $total, 'byMonth' => $byMonth];
+    return ['isForge' => $isForge, 'jc' => $jc, 'pb' => $pb, 'daily' => $daily, 'dates' => array_map('strval', array_keys($daily)), 'total' => $total, 'byMonth' => $byMonth, 'entries' => $entries];
+}
+
+/**
+ * Trend-chart data for the dashboard: always exactly 12 buckets, zero-filled, so the chart reads as
+ * a consistent trailing window instead of just the handful of buckets that happen to have entries
+ * (which could collapse to a single bar when the picked From/To span is wide). The bucket size follows
+ * the active Daily/Monthly/Yearly tab — 12 days, 12 months or 12 years — trailing up to $period['to'],
+ * independent of how wide the From/To filter itself is set.
+ */
+function core_dashboard_trend(array $period, array $entries): array {
+    $n = 12;
+    $buckets = [];
+    $labels = [];
+    if ($period['type'] === 'yearly') {
+        $endY = (int)substr($period['to'], 0, 4);
+        for ($i = $n - 1; $i >= 0; $i--) {
+            $y = (string)($endY - $i);
+            $buckets[$y] = 0;
+            $labels[] = $y;
+        }
+        foreach ($entries as $e) {
+            $y = substr($e['date'] ?? '', 0, 4);
+            if ($y !== '' && isset($buckets[$y])) $buckets[$y] += $e['qty'];
+        }
+    } elseif ($period['type'] === 'monthly') {
+        $endYm = substr($period['to'], 0, 7) . '-01';
+        for ($i = $n - 1; $i >= 0; $i--) {
+            $ym = date('Y-m', strtotime($endYm . ' -' . $i . ' months'));
+            $buckets[$ym] = 0;
+            $labels[] = date('M Y', strtotime($ym . '-01'));
+        }
+        foreach ($entries as $e) {
+            $ym = substr($e['date'] ?? '', 0, 7);
+            if ($ym !== '' && isset($buckets[$ym])) $buckets[$ym] += $e['qty'];
+        }
+    } else {
+        $end = $period['to'];
+        for ($i = $n - 1; $i >= 0; $i--) {
+            $d = date('Y-m-d', strtotime($end . ' -' . $i . ' days'));
+            $buckets[$d] = 0;
+            $labels[] = fmt_date($d);
+        }
+        foreach ($entries as $e) {
+            $d = $e['date'] ?? '';
+            if ($d !== '' && isset($buckets[$d])) $buckets[$d] += $e['qty'];
+        }
+    }
+    return ['labels' => $labels, 'values' => array_values($buckets)];
 }
 
 /** Total scrap weight (Kg) logged within the given dashboard period. */

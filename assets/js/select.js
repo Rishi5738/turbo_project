@@ -317,7 +317,14 @@
       };
       add.addEventListener('click', doAdd);
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
-      inp.addEventListener('input', function () { errBox.hidden = true; });
+      // Typing here also filters the option list above live (so you can see whether a name already
+      // exists before adding a possible duplicate) - the same input serves both jobs instead of
+      // needing a second search box.
+      inp.addEventListener('input', function () {
+        errBox.hidden = true;
+        filterList(inp.value);
+        if (state.attached) position(btn, panel);
+      });
       foot.appendChild(inp);
       foot.appendChild(add);
       panel.appendChild(errBox);

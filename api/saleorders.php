@@ -9,6 +9,7 @@
  */
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/modules/sales.php';
+require_once __DIR__ . '/../includes/modules/accounts.php'; // accounts_sync_entries/accounts_remove_entries (Advance Received ledger posting)
 require_once __DIR__ . '/../includes/modules/stock.php'; // STOCK_ALLOWED_EXT for the Sale Order Bill upload
 require_once __DIR__ . '/../includes/modules/production.php'; // production_used_job_sources_has_removed_so_lines() guard
 
@@ -100,6 +101,7 @@ function saleorders_api_validate_lines(array $in): array {
         $hsn = trim((string)($l['hsn'] ?? ''));
         $revisionNo = trim((string)($l['revisionNo'] ?? ''));
         $drawingNo = trim((string)($l['drawingNo'] ?? ''));
+        $clientPO = trim((string)($l['clientPO'] ?? ''));
         $qtyRaw = trim((string)($l['qty'] ?? ''));
         $unit = trim((string)($l['unit'] ?? ''));
         $rateRaw = trim((string)($l['rate'] ?? ''));
@@ -110,13 +112,14 @@ function saleorders_api_validate_lines(array $in): array {
         if ($hsn !== '' && mb_strlen($hsn) > 20) { $error = "Line $n: HSN code must be at most 20 characters"; break; }
         if ($revisionNo !== '' && mb_strlen($revisionNo) > 50) { $error = "Line $n: revision no. must be at most 50 characters"; break; }
         if ($drawingNo !== '' && mb_strlen($drawingNo) > 100) { $error = "Line $n: drawing no. must be at most 100 characters"; break; }
+        if ($clientPO !== '' && mb_strlen($clientPO) > 100) { $error = "Line $n: client PO number must be at most 100 characters"; break; }
         if ($unit !== '' && mb_strlen($unit) > 20) { $error = "Line $n: unit must be at most 20 characters"; break; }
         if ($qtyRaw === '' || !is_numeric($qtyRaw) || str_contains($qtyRaw, '.') || !preg_match('/^\d+$/', $qtyRaw) || (int)$qtyRaw <= 0) {
             $error = "Line $n: quantity must be a whole number greater than 0"; break;
         }
         if ($e = sales_check_num($rateRaw, "Line $n rate", 0, 9999999999)) { $error = $e; break; }
         if ($gstRaw !== '' && ($e = sales_check_num($gstRaw, "Line $n GST %", 0, 100))) { $error = $e; break; }
-        $lines[] = ['type' => 'company', 'item' => $item, 'hsn' => $hsn, 'revisionNo' => $revisionNo, 'drawingNo' => $drawingNo, 'qty' => (int)$qtyRaw, 'unit' => $unit, 'rate' => (float)$rateRaw, 'gstPct' => $gstRaw !== '' ? (float)$gstRaw : 0.0];
+        $lines[] = ['type' => 'company', 'item' => $item, 'hsn' => $hsn, 'revisionNo' => $revisionNo, 'drawingNo' => $drawingNo, 'clientPO' => $clientPO, 'qty' => (int)$qtyRaw, 'unit' => $unit, 'rate' => (float)$rateRaw, 'gstPct' => $gstRaw !== '' ? (float)$gstRaw : 0.0];
     }
     if (!$error && !$lines) $error = 'Please add at least one line item';
     if (!$error && $lines && !array_filter($lines, fn($l) => $l['type'] === 'company')) {
@@ -194,9 +197,14 @@ function saleorders_api_validate(array $in, ?array $so): array {
     $cgstPct = $subtotal > 0 ? round($totalCgstAmt / $subtotal * 100, 4) : 0.0;
     $sgstPct = $subtotal > 0 ? round($totalSgstAmt / $subtotal * 100, 4) : 0.0;
 
+    // clientPO is now entered per line item (each line can reference a different client PO) rather
+    // than once for the whole order - this order-level field is kept in sync as a derived summary
+    // (every distinct non-blank value across the company lines) purely so the several pages/reports
+    // that still show one "Client PO" per Sale Order (list CSV, print layouts, invoice header) keep
+    // working unchanged.
     $data = [
         'customerId' => $custId,
-        'clientPO' => $g('soClientPO'),
+        'clientPO' => implode(', ', array_values(array_unique(array_filter(array_column($companyLines, 'clientPO'))))),
         'lineItems' => $lines, // all lines (company + customer-material), in original order/index
         'item' => implode(', ', $itemNames),
         'hsn' => $companyLines[0]['hsn'] ?? '',
@@ -231,7 +239,7 @@ function saleorders_api_validate(array $in, ?array $so): array {
     elseif (!sales_find_scoped('customers', $custId)) $error = 'Please add a customer first';
     elseif ($lineError) $error = $lineError;
     elseif ($e = sales_check_lengths([
-        'Client PO' => [$data['clientPO'], 100], 'Payment terms' => [$data['paymentTerms'], 100], 'Delivery terms' => [$data['deliveryTerms'], 100],
+        'Payment terms' => [$data['paymentTerms'], 100], 'Delivery terms' => [$data['deliveryTerms'], 100],
         'Special instructions' => [$data['instructions'], 2000],
     ])) $error = $e;
     elseif (!in_array($data['priority'], ['high', 'medium', 'low'], true)) $error = 'Invalid priority';
@@ -281,6 +289,13 @@ if ($method === 'POST') {
             if (db_find('saleOrders', $newId)) throw new RuntimeException('Sale order id clash, please retry');
             db_save('saleOrders', array_merge($data, ['id' => $newId, 'companyId' => $co['id'], 'status' => 'in-progress']));
             saleorders_api_sync_customer_material_supply($co['id'], $newId, $data['customerId'], $customerMaterialLines);
+            // Advance Received is real cash already in the bank against this order - posted the same
+            // way a Payment Receipt is (Dr Bank / Cr Accounts Receivable), distinct from the Invoice's
+            // own Dr AR / Cr Sales posting raised later, so the two never double-count the same rupee.
+            accounts_sync_entries('saleorder_advance', $newId, today(), 'Advance Received - SO ' . $newId, [
+                ['accountName' => 'Bank', 'accountType' => 'asset', 'drCr' => 'debit', 'amount' => (float)($data['advanceReceived'] ?? 0)],
+                ['accountName' => 'Accounts Receivable', 'accountType' => 'asset', 'drCr' => 'credit', 'amount' => (float)($data['advanceReceived'] ?? 0)],
+            ]);
         });
         $rec = db_find('saleOrders', $newId);
         json_response(['saleOrder' => $rec], 201);
@@ -311,6 +326,10 @@ if ($method === 'PUT') {
 
             db_save('saleOrders', array_merge($so, $data));
             saleorders_api_sync_customer_material_supply($so['companyId'], $so['id'], $data['customerId'], $customerMaterialLines);
+            accounts_sync_entries('saleorder_advance', $so['id'], today(), 'Advance Received - SO ' . $so['id'], [
+                ['accountName' => 'Bank', 'accountType' => 'asset', 'drCr' => 'debit', 'amount' => (float)($data['advanceReceived'] ?? 0)],
+                ['accountName' => 'Accounts Receivable', 'accountType' => 'asset', 'drCr' => 'credit', 'amount' => (float)($data['advanceReceived'] ?? 0)],
+            ]);
         });
         $rec = db_find('saleOrders', $so['id']);
         json_response(['saleOrder' => $rec]);
@@ -328,6 +347,7 @@ if ($method === 'DELETE') {
     if ($deps = sales_so_deps($s['id'])) {
         json_error('Cannot delete ' . $s['id'] . ': it is linked to ' . implode(', ', $deps) . '. Delete those first.', 409);
     }
+    accounts_remove_entries('saleorder_advance', $s['id']);
     db_delete('saleOrders', $s['id']);
     json_response(['ok' => true]);
 }

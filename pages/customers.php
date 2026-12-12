@@ -5,21 +5,6 @@ require_login();
 
 $co = current_company();
 
-// Delete (confirmed via POST)
-if (is_post() && post('action') === 'delete_confirmed') {
-    csrf_verify();
-    $c = sales_find_scoped('customers', post('id'));
-    if (!$c) {
-        flash_error('Customer not found.');
-    } elseif ($deps = sales_customer_deps($c['id'])) {
-        flash_error('Cannot delete "' . ($c['name'] ?? $c['id']) . '": it still has ' . implode(', ', $deps) . '. Delete or reassign those first.');
-    } else {
-        db_delete('customers', $c['id']);
-        flash_success('Customer deleted');
-    }
-    redirect(url('customers'));
-}
-
 $all = db_scoped('customers');
 
 if (get('export') === 'csv') {
@@ -81,23 +66,11 @@ if (get('export') === 'print') {
 
 layout_start('customers');
 
-// ---- Search + Type + Created Date filter ----
-$q = trim((string)get('q', ''));
-$typeFilter = (string)get('type', '');
-$dateFrom = (string)get('createdFrom', '');
-$dateTo = (string)get('createdTo', '');
-$filtered = array_values(array_filter($all, function ($c) use ($q, $typeFilter, $dateFrom, $dateTo) {
-    if ($typeFilter !== '' && ($c['type'] ?? 'Company') !== $typeFilter) return false;
-    $created = (string)($c['createdDate'] ?? '');
-    if ($dateFrom !== '' && ($created === '' || $created < $dateFrom)) return false;
-    if ($dateTo !== '' && ($created === '' || $created > $dateTo)) return false;
-    if ($q === '') return true;
-    $needle = mb_strtolower($q);
-    $hay = mb_strtolower(($c['name'] ?? '') . ' ' . ($c['phone'] ?? '') . ' ' . ($c['altPhone'] ?? ''));
-    return str_contains($hay, $needle);
-}));
-
-$p = paginate($filtered, 10);
+// Pull the Type filter's options from whatever types are actually in use (plus the configured
+// managed list), so a custom type like "Manufacturer" added via the form also shows up here.
+$typeFilterOpts = ['' => 'All Types'];
+foreach (sales_customer_type_options() as $t) $typeFilterOpts[$t] = $t;
+foreach ($all as $c) { $t = ($c['type'] ?? '') ?: 'Company'; if (!isset($typeFilterOpts[$t])) $typeFilterOpts[$t] = $t; }
 ?>
     <div class="page-head">
       <div><h3>Customers</h3><div class="desc"><?= h($co['name']) ?> &middot; <?= count($all) ?> customers</div></div>
@@ -108,18 +81,21 @@ $p = paginate($filtered, 10);
       </div>
     </div>
 
-    <?php
-    // Pull the filter's Type options from whatever types are actually in use (plus the configured
-    // managed list), so a custom type like "Manufacturer" added via the form also shows up here.
-    $typeFilterOpts = ['' => 'All Types'];
-    foreach (sales_customer_type_options() as $t) $typeFilterOpts[$t] = $t;
-    foreach ($all as $c) { $t = ($c['type'] ?? '') ?: 'Company'; if (!isset($typeFilterOpts[$t])) $typeFilterOpts[$t] = $t; }
-    ?>
-    <?= filter_bar_html('Search by name or mobile…', [
-        ['param' => 'type', 'label' => 'Type', 'options' => $typeFilterOpts],
-    ], 'q', [], [
-        ['param' => 'created', 'label' => 'Created Date'],
-    ]) ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="custSearch" class="list-search-box" placeholder="Search by name or mobile…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:180px"><label>Type</label>
+        <select class="form-select form-select-sm" id="custTypeFilter">
+          <?php foreach ($typeFilterOpts as $val => $label): ?>
+            <option value="<?= h($val) ?>"><?= h($label) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:140px"><label>Created Date From</label><input type="date" class="form-control form-control-sm" id="custDateFrom"></div>
+      <div class="list-filter-field" style="min-width:140px"><label>Created Date To</label><input type="date" class="form-control form-control-sm" id="custDateTo"></div>
+    </div></div>
 
     <div class="card-pp card-flush">
       <table class="pp-table" style="table-layout:fixed">
@@ -131,37 +107,121 @@ $p = paginate($filtered, 10);
           <th style="width:11%;text-align:right">Outstanding</th>
           <th style="width:9%;text-align:right">Actions</th>
         </tr></thead>
-        <tbody>
-        <?php foreach ($p['rows'] as $i => $c):
-            $out = (float)($c['outstanding'] ?? 0);
-            $detail = url('customerdetail', ['id' => $c['id']]);
-        ?>
-          <tr data-href="<?= h($detail) ?>">
-            <td class="mono" style="color:var(--pp-stone-400)"><?= $p['start'] + $i + 1 ?></td>
-            <td><?= h(!empty($c['createdDate']) ? fmt_date($c['createdDate']) : '-') ?></td>
-            <td style="font-weight:700"><a href="<?= h($detail) ?>" style="color:inherit;text-decoration:none"><?= h($c['name'] ?? '') ?></a></td>
-            <?php $ctype = ($c['type'] ?? '') ?: 'Company'; $typeBadgeCls = $ctype === 'Individual' ? 'badge-blue' : ($ctype === 'Company' ? 'badge-green' : 'badge-stone'); ?>
-            <td><span class="badge-pp <?= $typeBadgeCls ?>"><?= h($ctype) ?></span></td>
-            <td><?= h(($c['contactPerson'] ?? '') ?: '-') ?></td>
-            <td class="mono"><?= h(($c['phone'] ?? '') ?: '-') ?></td>
-            <td><?= h(($c['city'] ?? '') ?: '-') ?></td>
-            <td class="mono" style="text-align:right;color:<?= $out > 0 ? 'var(--pp-red)' : 'var(--pp-green)' ?>;font-weight:700"><?= h(inr($out)) ?></td>
-            <td style="white-space:nowrap;text-align:right">
-              <?= action_menu([
-                  ['label' => 'View', 'icon' => 'fa-eye', 'href' => $detail],
-                  ['label' => 'Edit', 'icon' => 'fa-pen', 'href' => url('customerform', ['id' => $c['id']])],
-                  ['label' => 'Pending Payment', 'icon' => 'fa-triangle-exclamation', 'href' => url('customeroutstanding', ['id' => $c['id']])],
-                  ['label' => 'Payment Detail', 'icon' => 'fa-money-check-dollar', 'href' => url('customerpaymentdetail', ['id' => $c['id']])],
-                  ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => url('customers'), 'fields' => ['action' => 'delete_confirmed', 'id' => $c['id']], 'confirm' => 'Delete "' . ($c['name'] ?? '') . '"? This cannot be undone.', 'confirmTitle' => 'Delete Customer?', 'confirmLabel' => 'Delete', 'danger' => true],
-              ]) ?>
-            </td>
-          </tr>
-        <?php endforeach; ?>
-        <?php if (!$p['rows']): ?>
-          <tr><td colspan="9"><?= empty_state($q !== '' || $typeFilter !== '' ? 'No customers match your search' : 'No customers added yet') ?></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="custTbody"><tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading customers&hellip;</div></td></tr></tbody>
       </table>
-      <?= $filtered ? pager_html($p) : '' ?>
+      <div id="custPager"></div>
     </div>
+<script>
+(function () {
+  var BASE = window.APP_BASE_URL || '';
+  var csrf = window.CSRF_TOKEN || '';
+  var tbody = document.getElementById('custTbody');
+  var pager = ppClientPaginate(document.getElementById('custPager'), function (pageItems, start) { render(pageItems, start); }, { perPage: 10 });
+  var allCustomers = [];
+  var searchInput = document.getElementById('custSearch');
+  var typeFilter = document.getElementById('custTypeFilter');
+  var dateFrom = document.getElementById('custDateFrom');
+  var dateTo = document.getElementById('custDateTo');
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+  function inr(n) { return '₹' + (Number(n) || 0).toLocaleString('en-IN'); }
+  function fmtDate(d) {
+    if (!d) return '-';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '-';
+    var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+
+  function render(list, start) {
+    if (!list.length) {
+      var msg = allCustomers.length ? 'No customers match your search' : 'No customers added yet';
+      tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state">' + msg + '</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    list.forEach(function (c, i) {
+      i += start;
+      var out = Number(c.outstanding) || 0;
+      var detail = BASE + '/pages/customerdetail.php?id=' + encodeURIComponent(c.id);
+      var editUrl = BASE + '/pages/customerform.php?id=' + encodeURIComponent(c.id);
+      var outstandingUrl = BASE + '/pages/customeroutstanding.php?id=' + encodeURIComponent(c.id);
+      var paymentUrl = BASE + '/pages/customerpaymentdetail.php?id=' + encodeURIComponent(c.id);
+      var ctype = c.type || 'Company';
+      var typeBadgeCls = ctype === 'Individual' ? 'badge-blue' : (ctype === 'Company' ? 'badge-green' : 'badge-stone');
+      var tr = document.createElement('tr');
+      tr.dataset.href = detail;
+      tr.innerHTML =
+        '<td class="mono" style="color:var(--pp-stone-400)">' + (i + 1) + '</td>' +
+        '<td>' + esc(fmtDate(c.createdDate)) + '</td>' +
+        '<td style="font-weight:700"><a href="' + esc(detail) + '" style="color:inherit;text-decoration:none">' + esc(c.name || '') + '</a></td>' +
+        '<td><span class="badge-pp ' + typeBadgeCls + '">' + esc(ctype) + '</span></td>' +
+        '<td>' + esc(c.contactPerson || '-') + '</td>' +
+        '<td class="mono">' + esc(c.phone || '-') + '</td>' +
+        '<td>' + esc(c.city || '-') + '</td>' +
+        '<td class="mono" style="text-align:right;color:' + (out > 0 ? 'var(--pp-red)' : 'var(--pp-green)') + ';font-weight:700">' + esc(inr(out)) + '</td>' +
+        '<td style="white-space:nowrap;text-align:right">' +
+          '<details class="action-menu"><summary class="icon-btn" title="Actions"><i class="fa-solid fa-ellipsis-vertical"></i></summary>' +
+          '<ul class="dropdown-menu dropdown-menu-end">' +
+            '<li><a class="dropdown-item" href="' + esc(detail) + '"><i class="fa-solid fa-eye"></i>View</a></li>' +
+            '<li><a class="dropdown-item" href="' + esc(editUrl) + '"><i class="fa-solid fa-pen"></i>Edit</a></li>' +
+            '<li><a class="dropdown-item" href="' + esc(outstandingUrl) + '"><i class="fa-solid fa-triangle-exclamation"></i>Pending Payment</a></li>' +
+            '<li><a class="dropdown-item" href="' + esc(paymentUrl) + '"><i class="fa-solid fa-money-check-dollar"></i>Payment Detail</a></li>' +
+            '<li><button type="button" class="dropdown-item text-danger cust-del" data-id="' + esc(c.id) + '" data-name="' + esc(c.name || '') + '" style="width:100%;border:0;background:none;text-align:left"><i class="fa-solid fa-trash"></i>Delete</button></li>' +
+          '</ul></details>' +
+        '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  function applyFilters() {
+    var q = (searchInput.value || '').trim().toLowerCase();
+    var type = typeFilter.value;
+    var from = dateFrom.value;
+    var to = dateTo.value;
+    var filtered = allCustomers.filter(function (c) {
+      if (type && (c.type || 'Company') !== type) return false;
+      var created = c.createdDate || '';
+      if (from && (!created || created < from)) return false;
+      if (to && (!created || created > to)) return false;
+      if (q) {
+        var hay = [c.name, c.phone, c.altPhone].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    pager.setData(filtered);
+  }
+
+  function load() {
+    fetch(BASE + '/api/customers.php', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { allCustomers = data.customers || []; applyFilters(); })
+      .catch(function () { tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state">Could not load customers.</div></td></tr>'; });
+  }
+
+  [searchInput, typeFilter, dateFrom, dateTo].forEach(function (el) {
+    el.addEventListener('input', applyFilters);
+    el.addEventListener('change', applyFilters);
+  });
+
+  tbody.addEventListener('click', function (e) {
+    var btn = e.target.closest('.cust-del');
+    if (!btn) return;
+    var msg = 'Delete "' + btn.dataset.name + '"? This cannot be undone.';
+    var confirmed = window.ppConfirm ? window.ppConfirm(msg, { title: 'Delete Customer?', label: 'Delete' }) : Promise.resolve(confirm(msg));
+    confirmed.then(function (ok) {
+      if (!ok) return;
+      fetch(BASE + '/api/customers.php?id=' + encodeURIComponent(btn.dataset.id), {
+        method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf }
+      })
+        .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+        .then(function (res) { if (res.ok) load(); else alert(res.data.error || 'Could not delete customer.'); })
+        .catch(function () { alert('Could not delete customer.'); });
+    });
+  });
+
+  load();
+})();
+</script>
 <?php layout_end();

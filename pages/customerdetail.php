@@ -18,6 +18,9 @@ $totalOrderValue = 0.0;
 foreach ($sos as $o) $totalOrderValue += sales_subtotal($o);
 $totalInvoiced = sum_by($invs, 'total');
 $totalPaid = sum_by($pays, 'amount');
+$soPg = paginate($sos, 10, 'so');
+$invPg = paginate($invs, 10, 'inv');
+$payPg = paginate($pays, 10, 'pay');
 
 /** Section table for the print page. */
 function sales_c360_print_table(string $title, array $head, array $rows): string {
@@ -126,7 +129,7 @@ layout_start('customers');
     <div class="card-pp card-flush">
       <h6 style="padding:16px 20px 0"><i class="fa-solid fa-file-signature"></i> Sale Orders</h6>
       <?php if ($sos): ?><table class="pp-table"><thead><tr><th style="width:4%">S.No</th><th>SO No.</th><th>Customer</th><th>Order Date</th><th>Due Date</th><th>Status</th><th style="text-align:right">View</th></tr></thead><tbody>
-        <?php foreach ($sos as $i => $s):
+        <?php foreach ($soPg['rows'] as $i => $s): $i += $soPg['start'];
             $u = url('saleorderdetail', ['saleOrderDetailId' => $s['id'], 'detailBackView' => 'customerdetail']);
             // "View" here lists every Sale Order Bill uploaded for this order (one, two, three...),
             // each with its own View/Download link - via saleorderdetail.php's bill-list handler,
@@ -140,12 +143,12 @@ layout_start('customers');
           <td><?= sales_so_status_badge($s) ?></td>
           <td style="white-space:nowrap;text-align:right"><a class="icon-btn" href="<?= h($docU) ?>" title="View Sale Order bills" style="text-decoration:none"><i class="fa-solid fa-eye"></i></a></td></tr>
         <?php endforeach; ?>
-      </tbody></table><?php else: ?><div class="empty-state"><i class="fa-solid fa-inbox"></i>No sale orders yet</div><?php endif; ?>
+      </tbody></table><?= pager_html($soPg) ?><?php else: ?><div class="empty-state"><i class="fa-solid fa-inbox"></i>No sale orders yet</div><?php endif; ?>
     </div>
     <div class="card-pp card-flush">
       <h6 style="padding:16px 20px 0"><i class="fa-solid fa-file-invoice"></i> Invoices</h6>
       <?php if ($invs): ?><table class="pp-table"><thead><tr><th style="width:4%">S.No</th><th>Invoice No.</th><th>Date</th><th>Total</th><th>Paid</th><th>Status</th><th style="text-align:right">View</th></tr></thead><tbody>
-        <?php foreach ($invs as $idx => $i):
+        <?php foreach ($invPg['rows'] as $idx => $i): $idx += $invPg['start'];
             $u = url('invoicedetail', ['invoiceDetailId' => $i['id'], 'detailBackView' => 'customerdetail', 'customerDetailId' => $c['id']]);
             // "View" shows the actual Invoice bill (same formatted document as Print/Download) directly,
             // not the generic detail page.
@@ -155,12 +158,12 @@ layout_start('customers');
           <td><?= sales_invoice_status_badge($i) ?></td>
           <td style="white-space:nowrap;text-align:right"><a class="icon-btn" href="<?= h($billU) ?>" title="View Invoice bill" style="text-decoration:none"><i class="fa-solid fa-eye"></i></a></td></tr>
         <?php endforeach; ?>
-      </tbody></table><?php else: ?><div class="empty-state"><i class="fa-solid fa-inbox"></i>No invoices yet</div><?php endif; ?>
+      </tbody></table><?= pager_html($invPg) ?><?php else: ?><div class="empty-state"><i class="fa-solid fa-inbox"></i>No invoices yet</div><?php endif; ?>
     </div>
     <div class="card-pp card-flush">
       <h6 style="padding:16px 20px 0"><i class="fa-solid fa-money-check-dollar"></i> Payments</h6>
       <?php if ($pays): ?><table class="pp-table"><thead><tr><th style="width:4%">S.No</th><th>Receipt No.</th><th>Invoice</th><th>Amount</th><th>Mode</th><th>Date</th><th style="text-align:right">View</th></tr></thead><tbody>
-        <?php foreach ($pays as $i => $p):
+        <?php foreach ($payPg['rows'] as $i => $p): $i += $payPg['start'];
             $u = url('paymentdetail', ['paymentDetailId' => $p['id'], 'detailBackView' => 'customerdetail', 'customerDetailId' => $c['id']]);
             // "View" shows the actual Payment Receipt (same formatted document as Print/Download) directly,
             // not the generic detail page.
@@ -169,6 +172,6 @@ layout_start('customers');
         <tr><td class="mono" style="color:var(--pp-stone-400)"><?= $i + 1 ?></td><td class="mono"><a href="<?= h($u) ?>" style="color:inherit;text-decoration:none"><?= h($p['id']) ?></a></td><td class="mono"><?= h($p['invoiceId'] ?? '') ?></td><td class="mono" style="color:var(--pp-green);font-weight:700"><?= h(inr($p['amount'] ?? 0)) ?></td><td><span class="badge-pp badge-blue"><?= h($p['mode'] ?? '') ?></span></td><td><?= h(fmt_date($p['date'] ?? '')) ?></td>
           <td style="white-space:nowrap;text-align:right"><a class="icon-btn" href="<?= h($billU) ?>" title="View Payment Receipt" style="text-decoration:none"><i class="fa-solid fa-eye"></i></a></td></tr>
         <?php endforeach; ?>
-      </tbody></table><?php else: ?><div class="empty-state"><i class="fa-solid fa-inbox"></i>No payments recorded yet</div><?php endif; ?>
+      </tbody></table><?= pager_html($payPg) ?><?php else: ?><div class="empty-state"><i class="fa-solid fa-inbox"></i>No payments recorded yet</div><?php endif; ?>
     </div>
 <?php layout_end();

@@ -58,7 +58,7 @@ layout_start('assetdetail');
       </h5>
       <div class="row g-3" style="font-size:13.5px">
         <div class="col-sm-6"><div style="<?= $lbl ?>">Asset Code</div><div class="mono" style="font-weight:600"><?= h($a['code'] ?? '') ?></div></div>
-        <div class="col-sm-6"><div style="<?= $lbl ?>">Asset Name</div><div style="font-weight:600;color:var(--pp-stone-800)"><?= h($a['name'] ?? '') ?></div></div>
+        <div class="col-sm-6"><div style="<?= $lbl ?>">Asset Name</div><div style="font-weight:600;color:#1C1917"><?= h($a['name'] ?? '') ?></div></div>
         <div class="col-sm-6"><div style="<?= $lbl ?>">Category</div><div><span class="badge-pp badge-stone"><?= h($catName) ?></span></div></div>
         <div class="col-sm-6"><div style="<?= $lbl ?>">Shop / Bay</div><div style="font-weight:600"><?= h(($a['shop'] ?? '') ?: '-') ?></div></div>
         <div class="col-sm-6"><div style="<?= $lbl ?>">Location</div><div style="font-weight:600"><?= h(($a['location'] ?? '') ?: '-') ?></div></div>

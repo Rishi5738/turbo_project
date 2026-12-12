@@ -13,15 +13,29 @@
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || '');
     return m ? { y: +m[1], m: +m[2] - 1, d: +m[3] } : null;
   }
-  function pretty(v) {
-    var p = parse(v);
-    return p ? pad(p.d) + ' ' + SHORT[p.m] + ' ' + p.y : '';
-  }
   function todayIso() { var t = new Date(); return iso(t.getFullYear(), t.getMonth(), t.getDate()); }
+
+  /* data-cal-precision="month"|"year" on the <input> restricts the calendar to picking a whole
+     month or year (jumps straight to the months/years grid and finalizes on that click) instead
+     of a single day - used where only month/year granularity is meaningful (e.g. a dashboard
+     period filter), while keeping the same orange pp-cal widget instead of a native picker. */
+  function precisionOf(input) {
+    var p = input.dataset.calPrecision;
+    return (p === 'month' || p === 'year') ? p : 'day';
+  }
+
+  function displayText(input) {
+    var p = parse(input.value);
+    if (!p) return '';
+    var prec = precisionOf(input);
+    if (prec === 'month') return SHORT[p.m] + ' ' + p.y;
+    if (prec === 'year') return String(p.y);
+    return pad(p.d) + ' ' + SHORT[p.m] + ' ' + p.y;
+  }
 
   function sync(input, btn) {
     var t = btn.querySelector('.pp-date-value');
-    var txt = pretty(input.value);
+    var txt = displayText(input);
     t.textContent = txt || input.dataset.placeholder || 'Select date';
     btn.classList.toggle('is-placeholder', !txt);
     btn.disabled = input.disabled;
@@ -51,7 +65,8 @@
     close();
     var sel = parse(input.value);
     var base = sel || parse(todayIso());
-    var view = { y: base.y, m: base.m, mode: 'days' };
+    var precision = precisionOf(input);
+    var view = { y: base.y, m: base.m, mode: precision === 'month' ? 'months' : (precision === 'year' ? 'years' : 'days') };
     var panel = document.createElement('div');
     panel.className = 'pp-cal';
 
@@ -83,7 +98,8 @@
       var head = document.createElement('div');
       head.className = 'pp-cal-head';
       head.appendChild(nav('<i class="fa-solid fa-angles-left"></i>', 'Previous year', function () { go(-1, 0); }));
-      head.appendChild(nav('<i class="fa-solid fa-angle-left"></i>', 'Previous month', function () { go(0, -1); }));
+      // Month-at-a-time nav only makes sense when a specific day (or month) is being picked.
+      if (precision !== 'year') head.appendChild(nav('<i class="fa-solid fa-angle-left"></i>', 'Previous month', function () { go(0, -1); }));
       var title = document.createElement('div');
       title.className = 'pp-cal-title';
       function tbtn(text, mode) {
@@ -91,13 +107,23 @@
         t.type = 'button';
         t.className = 'pp-cal-tbtn' + (view.mode === mode ? ' is-open' : '');
         t.innerHTML = '<span>' + text + '</span><i class="fa-solid fa-chevron-down"></i>';
-        t.addEventListener('click', function () { view.mode = view.mode === mode ? 'days' : mode; render(); centre(); });
+        t.addEventListener('click', function () {
+          if (precision !== 'day') return; // month/year precision: always stays on its one grid
+          view.mode = view.mode === mode ? 'days' : mode;
+          render(); centre();
+        });
         return t;
       }
-      title.appendChild(tbtn(MONTHS[view.m], 'months'));
-      title.appendChild(tbtn(view.y, 'years'));
+      if (precision === 'year') {
+        title.appendChild(tbtn(view.y, 'years'));
+      } else if (precision === 'month') {
+        title.appendChild(tbtn(MONTHS[view.m] + ' ' + view.y, 'months'));
+      } else {
+        title.appendChild(tbtn(MONTHS[view.m], 'months'));
+        title.appendChild(tbtn(view.y, 'years'));
+      }
       head.appendChild(title);
-      head.appendChild(nav('<i class="fa-solid fa-angle-right"></i>', 'Next month', function () { go(0, 1); }));
+      if (precision !== 'year') head.appendChild(nav('<i class="fa-solid fa-angle-right"></i>', 'Next month', function () { go(0, 1); }));
       head.appendChild(nav('<i class="fa-solid fa-angles-right"></i>', 'Next year', function () { go(1, 0); }));
       panel.appendChild(head);
 
@@ -144,6 +170,10 @@
           pb.textContent = it.t;
           pb.addEventListener('click', function () {
             if (view.mode === 'months') view.m = it.v; else view.y = it.v;
+            // Month/Year precision: picking the cell finalizes the value right away (the 1st of
+            // that month, or 1 Jan of that year) instead of drilling further into a day grid.
+            if (precision === 'month' && view.mode === 'months') { choose(iso(view.y, view.m, 1)); return; }
+            if (precision === 'year' && view.mode === 'years') { choose(iso(view.y, 0, 1)); return; }
             view.mode = 'days';
             render();
           });
@@ -156,8 +186,12 @@
       var foot = document.createElement('div');
       foot.className = 'pp-cal-foot';
       var t = document.createElement('button');
-      t.type = 'button'; t.className = 'pp-cal-link'; t.textContent = 'Today';
-      t.addEventListener('click', function () { choose(today); });
+      t.type = 'button'; t.className = 'pp-cal-link';
+      t.textContent = precision === 'year' ? 'This year' : (precision === 'month' ? 'This month' : 'Today');
+      t.addEventListener('click', function () {
+        var td = parse(today);
+        choose(precision === 'year' ? iso(td.y, 0, 1) : (precision === 'month' ? iso(td.y, td.m, 1) : today));
+      });
       foot.appendChild(t);
       if (!input.required) {
         var c = document.createElement('button');
@@ -181,6 +215,7 @@
     current = { panel: panel, btn: btn, wrap: wrap };
     wrap.classList.add('is-open');
     position(btn, panel);
+    if (precision === 'year') centre();
   }
 
   function enhance(input) {

@@ -26,7 +26,7 @@ layout_start('openingbalanceform');
     <form method="post" class="card-pp"><?= csrf_field() ?>
     <div class="row g-3">
       <input type="hidden" name="obAccountId" value="<?= h($h['id']) ?>">
-      <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)">Account: <b style="color:var(--pp-stone-800)"><?= h($h['name']) ?></b></div>
+      <div class="col-12" style="font-size:12.5px;color:var(--pp-stone-500)">Account: <b style="color:#1C1917"><?= h($h['name']) ?></b></div>
       <div class="col-6"><label class="form-label">OPENING BALANCE (₹)</label><input type="number" step="any" class="form-control" name="obAmount" value="<?= h($ob) ?>"></div>
       <div class="col-6"><label class="form-label">TYPE</label><select class="form-select" name="obType"><option value="debit" <?= $obType === 'debit' ? 'selected' : '' ?>>Debit</option><option value="credit" <?= $obType === 'credit' ? 'selected' : '' ?>>Credit</option></select></div>
     </div>

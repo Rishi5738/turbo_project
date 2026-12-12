@@ -54,7 +54,7 @@ if (is_post()) {
             if (($j['stages']['Dispatch']['status'] ?? 'pending') === 'pending') $j['stages']['Dispatch']['status'] = 'in-progress';
             production_complete_stage($j, 'Dispatch');
             db_save('jobCards', $j);
-            // A dispatch draws down Finished Goods stock (Machining is what adds to it) - it never adds.
+            // A dispatch draws down Finished Goods stock (Final Inspection's PASSED qty is what adds to it) - it never adds.
             production_deduct_finished_stock($defProduct, post_num('rdQty'));
         });
         flash_success($jcId . ' marked as dispatched');

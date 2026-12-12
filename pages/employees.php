@@ -164,10 +164,24 @@ layout_start('employees');
         <a class="btn btn-pp" id="btnNewEmp" href="<?= h(url('empform')) ?>" style="text-decoration:none"><i class="fa-solid fa-plus me-1"></i>Add Employee</a>
       </div>
     </div>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="empSearch" class="list-search-box" placeholder="Search by name, Emp ID, department or designation…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:180px"><label>Status</label>
+        <select class="form-select form-select-sm" id="empStatusFilter">
+          <option value="">All Status</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </div>
+    </div></div>
     <div class="card-pp card-flush"><table class="pp-table">
       <thead><tr><th style="width:4%">S.No</th><th>Emp ID</th><th>Name</th><th>Department</th><th>Designation</th><th>Shift</th><th>DOJ</th><th style="text-align:right">Salary</th><th>Files</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
       <tbody id="empTbody"><tr><td colspan="11"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading employees&hellip;</div></td></tr></tbody>
     </table>
+    <div id="empPager"></div>
     </div>
 <script>
 (function () {
@@ -175,6 +189,10 @@ layout_start('employees');
   var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('empTbody');
   var countEl = document.getElementById('empCount');
+  var pager = ppClientPaginate(document.getElementById('empPager'), function (pageItems, start) { render(pageItems, start); });
+  var searchEl = document.getElementById('empSearch');
+  var statusEl = document.getElementById('empStatusFilter');
+  var allEmps = [];
 
   function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
   function fmtDate(s) {
@@ -185,23 +203,39 @@ layout_start('employees');
   }
   function inr(n) { return '₹' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
 
+  function applyFilters() {
+    var q = (searchEl.value || '').trim().toLowerCase();
+    var status = statusEl.value || '';
+    var filtered = allEmps.filter(function (e) {
+      if (status && (e.status || 'active') !== status) return false;
+      if (!q) return true;
+      var hay = ((e.name || '') + ' ' + (e.id || '') + ' ' + (e.dept || '') + ' ' + (e.designation || '')).toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
+    countEl.textContent = filtered.length;
+    pager.setData(filtered);
+  }
+
+  searchEl.addEventListener('input', applyFilters);
+  statusEl.addEventListener('change', applyFilters);
+
   function load() {
     fetch(BASE + '/api/employees.php', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        var list = data.employees || [];
-        countEl.textContent = list.length;
-        render(list);
+        allEmps = data.employees || [];
+        applyFilters();
       })
       .catch(function () {
         tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state">Could not load employees.</div></td></tr>';
       });
   }
 
-  function render(list) {
+  function render(list, start) {
     if (!list.length) { tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No employees added</div></td></tr>'; return; }
     tbody.innerHTML = '';
     list.forEach(function (e, i) {
+      i += start;
       var fileCount = (e.attachments || []).length;
       var viewUrl = BASE + '/pages/employees.php?action=view&id=' + encodeURIComponent(e.id);
       var editUrl = BASE + '/pages/empform.php?id=' + encodeURIComponent(e.id);

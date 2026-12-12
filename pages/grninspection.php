@@ -21,8 +21,52 @@ if (!$po) {
 }
 $materialId = (string)($g['materialId'] ?? '');
 $materialNames = [];
-foreach (db_scoped('rawMaterials') as $m) $materialNames[$m['id']] = $m['name'] ?? '';
+$materialUnits = [];
+foreach (db_scoped('rawMaterials') as $m) {
+    $materialNames[$m['id']] = $m['name'] ?? '';
+    $materialUnits[$m['id']] = $m['unit'] ?? 'Kg';
+}
 $itemName = $materialNames[$materialId] ?? ($g['item'] ?? '-');
+// This entire page is scoped to one GRN/one material throughout - every Kg label on it uses this.
+$materialUnit = $materialUnits[$materialId] ?? 'Kg';
+
+// Removes one saved inspection log entry, and undoes everything it raised:
+// - its own linked Return/Debit Note, via returnId (purchasing_return_delete()), exactly as unticking
+//   "Raise Return" while editing already does;
+// - whatever it stored to Inventory/Stock, via its own storedQty - pulled back out using the same
+//   purchasing_grn_store_qty_edit() a shrinking edit already uses, which lowers the GRN's
+//   storedQtyTotal, the raw material's currentStock, and (if nothing stocked is left) flips the GRN
+//   back to pending_stock.
+if (is_post() && post('action') === 'delete_inspection') {
+    csrf_verify();
+    $delId = (string)post('inspId');
+    $delRec = $delId !== '' ? db_find('inspections', $delId) : null;
+    if (!$delRec || ($delRec['companyId'] ?? '') !== $co['id'] || ($delRec['grnId'] ?? '') !== $grnId) {
+        flash_error('Inspection record not found.');
+    } else {
+        $delStoredQty = round((float)($delRec['storedQty'] ?? 0), 3);
+        try {
+            db_tx(function () use ($delRec, $delId, $grnId, $delStoredQty) {
+                if (!empty($delRec['returnId'])) purchasing_return_delete((string)$delRec['returnId']);
+                if ($delStoredQty > 0.0001) {
+                    $grnFresh = db_find('grn', $grnId);
+                    if ($grnFresh) {
+                        $newTotal = max(0.0, round((float)($grnFresh['storedQtyTotal'] ?? 0) - $delStoredQty, 3));
+                        purchasing_grn_store_qty_edit($grnId, $newTotal);
+                    }
+                }
+                db_delete('inspections', $delId);
+            });
+            $msg = 'Inspection record deleted.';
+            if (!empty($delRec['returnId'])) $msg .= ' Its linked Return was also reversed and removed.';
+            if ($delStoredQty > 0.0001) $msg .= ' ' . purchasing_num($delStoredQty) . ' ' . $materialUnit . ' was taken back out of Inventory / Stock.';
+            flash_success($msg);
+        } catch (Throwable $ex) {
+            flash_error($ex->getMessage());
+        }
+    }
+    redirect($selfUrl);
+}
 
 // Inspection Details: each "Save" inserts a brand-new row into its own `inspections` table
 // (database/inspections_migration.sql) instead of overwriting fields on this GRN record - so every
@@ -56,31 +100,21 @@ if (is_post() && post('action') === 'save_all') {
     $editingReturn = ($editMode && $editReturnId !== '') ? db_find('returns', $editReturnId) : null;
     $redirectUrl = $editMode ? url('grninspection', ['id' => $g['id'], 'edit' => 1]) : $selfUrl;
 
-    // Receipt Details (Date / Qty / Invoice / Remarks) no longer has its own form/Save button - its
-    // fields submit here (via form="inspectionForm" on each input) and are saved together with the
-    // inspection entry below, through the same purchasing_grn_edit() the old separate form called.
-    $grnQtyRaw = trim((string)post('grnQty'));
-    $grnDate = trim((string)post('grnDate'));
-    $grnInvoiceNo = trim((string)post('grnInvoiceNo'));
-    $grnRemarks = trim((string)post('grnRemarks'));
-
     $errors = [];
-    if ($editMode) {
-        if (!is_numeric($grnQtyRaw) || (float)$grnQtyRaw <= 0) $errors[] = 'Received Qty must be greater than 0.';
-        if ($grnDate !== '' && ($e = validate_date($grnDate, false, 'Received date'))) $errors[] = $e;
-    }
     if (mb_strlen($inspector) > 150) $errors[] = 'Inspector name must be at most 150 characters.';
     if ($inspDate !== '' && ($e = validate_date($inspDate, false, 'Inspection date'))) $errors[] = $e;
     if ($result !== '' && !in_array($result, ['Pass', 'Fail'], true)) $errors[] = 'Result must be Pass or Fail.';
     if (mb_strlen($remarks) > 1000) $errors[] = 'Remarks must be at most 1000 characters.';
-    // Reflects the not-yet-saved new Received Qty (once valid) so the inspection row recorded below, and
-    // every cap computed further down, are consistent with what Receipt Details is being changed to in
-    // this same submit - not the stale value still on $g until purchasing_grn_edit() actually runs.
-    $recvQtyFloat = ($editMode && is_numeric($grnQtyRaw) && (float)$grnQtyRaw > 0) ? (float)$grnQtyRaw : (float)($g['qty'] ?? 0);
+    // Receipt Details (Date / Qty / Invoice / Remarks) is never edited from this page - only via its own
+    // Save button further above, which posts separately to the GRN list's "Edit GRN" handler - so every
+    // cap below is always against this GRN's actual current Received Qty.
+    $recvQtyFloat = (float)($g['qty'] ?? 0);
 
     // Inspection Report / Photo: required on every new inspection (at least one file); on an edit, only
     // required again if the entry being edited doesn't already have one on file - newly uploaded files
-    // are added to whatever's already on file, never replace it (multiple files are supported).
+    // are added to whatever's already on file (multiple files are supported); an existing file is only
+    // dropped when its own "Remove" checkbox (removeReportFile[], keyed by its position in the list
+    // shown) was ticked.
     $existingInspectionForFile = ($editMode && $editInspectionId !== '') ? db_find('inspections', $editInspectionId) : null;
     $reportFilesData = [];
     if ($existingInspectionForFile) {
@@ -90,6 +124,10 @@ if (is_post() && post('action') === 'save_all') {
             // Legacy single-file entry saved before multiple files were supported.
             $reportFilesData = [$existingInspectionForFile['reportFile']];
         }
+    }
+    $removeReportFileIdx = array_map('intval', (array)($_POST['removeReportFile'] ?? []));
+    if ($removeReportFileIdx) {
+        $reportFilesData = array_values(array_filter($reportFilesData, fn($f, $idx) => !in_array($idx, $removeReportFileIdx, true), ARRAY_FILTER_USE_BOTH));
     }
     [$newReportFiles, $reportFileErr] = purchasing_read_uploaded_files('reportFile', 5 * 1024 * 1024,
         ['pdf' => 'application/pdf', 'jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'], 'Inspection Report / Photo');
@@ -119,9 +157,17 @@ if (is_post() && post('action') === 'save_all') {
         // and the legacy "All receipts" blended path (both sides empty string).
         $capQty = round($capQty + (float)($editingReturn['qty'] ?? 0), 3);
     }
+    // Editing an existing inspection entry: its own old Stored Inventory Qty is still baked into this
+    // GRN's (and this PO line's) unstocked total above - it isn't actually reversed until
+    // purchasing_grn_store_qty_edit() runs inside the save transaction below - so, like the return's own
+    // old qty just above, add it back here too, otherwise re-entering (or increasing) Inspected Qty on
+    // the same entry fails as "exceeding" a total that already includes this entry's own prior share.
+    if ($editMode && $editInspectionId !== '' && $existingInspectionForFile) {
+        $capQty = round($capQty + (float)($existingInspectionForFile['storedQty'] ?? 0), 3);
+    }
     $capLabel = purchasing_num($capQty);
 
-    if (($e = purchasing_num_error($inspectedQtyRaw, 'Inspected Qty', 0, $capQty > 0 ? $capQty : 9999999999, false)) !== null) $errors[] = $e;
+    if (($e = purchasing_num_error($inspectedQtyRaw, 'Inspected Qty', 0, $capQty > 0 ? $capQty : 9999999999, true, true)) !== null) $errors[] = $e;
     $inspectedQty = $inspectedQtyRaw !== '' ? (float)$inspectedQtyRaw : 0.0;
     // Stored Inventory Qty is a read-only, auto-computed field on the form (Inspected Qty minus Qty
     // Returned) - recomputed here server-side too rather than trusted from the posted value, since
@@ -152,8 +198,8 @@ if (is_post() && post('action') === 'save_all') {
                 $errors[] = 'No quantity is available to return for this item.';
             } elseif ($returnQty > $returnCap) {
                 $errors[] = ($inspectedQty > 0.0001 && $returnCap === $inspectedQty)
-                    ? ('Returned quantity (' . purchasing_num($returnQty) . ' Kg) cannot exceed the Inspected Qty (' . $returnCapLabel . ' Kg).')
-                    : ('Returned quantity (' . purchasing_num($returnQty) . ' Kg) cannot exceed the available quantity for the selected GRN (' . $returnCapLabel . ' Kg).');
+                    ? ('Returned quantity (' . purchasing_num($returnQty) . ' ' . $materialUnit . ') cannot exceed the Inspected Qty (' . $returnCapLabel . ' ' . $materialUnit . ').')
+                    : ('Returned quantity (' . purchasing_num($returnQty) . ' ' . $materialUnit . ') cannot exceed the available quantity for the selected GRN (' . $returnCapLabel . ' ' . $materialUnit . ').');
             }
         }
     }
@@ -165,7 +211,7 @@ if (is_post() && post('action') === 'save_all') {
         // split rows as one combined pool. The only hard ceiling is its own (possibly just-edited)
         // Received Qty; purchasing_grn_store_qty_edit() itself is the authoritative check for the rest.
         if ($storedQty > $recvQtyFloat + 0.0001) {
-            $errors[] = 'Stored Inventory Qty (' . purchasing_num($storedQty) . ' Kg) cannot exceed the Received Qty (' . purchasing_num($recvQtyFloat) . ' Kg) for this GRN.';
+            $errors[] = 'Stored Inventory Qty (' . purchasing_num($storedQty) . ' ' . $materialUnit . ') cannot exceed the Received Qty (' . purchasing_num($recvQtyFloat) . ' ' . $materialUnit . ') for this GRN.';
         }
     } elseif ($storedQty > 0.0001) {
         // Not editing - same additive "Store Inventory" behavior as always: capped at what's actually
@@ -175,7 +221,7 @@ if (is_post() && post('action') === 'save_all') {
         if ($stocked) {
             $errors[] = 'This GRN has already been stored to inventory.';
         } elseif ($storedQty > $grnUnstocked + 0.0001) {
-            $errors[] = 'Stored Inventory Qty (' . purchasing_num($storedQty) . ' Kg) cannot exceed what is still unstocked on this GRN (' . purchasing_num($grnUnstocked) . ' Kg).';
+            $errors[] = 'Stored Inventory Qty (' . purchasing_num($storedQty) . ' ' . $materialUnit . ') cannot exceed what is still unstocked on this GRN (' . purchasing_num($grnUnstocked) . ' ' . $materialUnit . ').';
         }
     }
 
@@ -185,30 +231,11 @@ if (is_post() && post('action') === 'save_all') {
     }
 
     try {
-        db_tx(function () use ($co, $g, $po, $materialId, $itemName, $inspector, $inspDate, $result, $remarks, $recvQtyFloat, $inspectedQty, $storedQty, $raiseReturn, $returnGrnId, $returnQty, $returnAmt, $returnReason, $material, $stocked, $editMode, $editInspectionId, $editReturnId, $reportFilesData, $grnQtyRaw, $grnDate, $grnInvoiceNo, $grnRemarks) {
-        // Receipt Details' own fields, saved first so every return/store/inspection step below (each of
-        // which re-reads the GRN/PO fresh from the database rather than trusting these outer variables)
-        // sees the corrected Received Qty / Date / Invoice / Remarks.
-        if ($editMode) {
-            purchasing_grn_edit($g['id'], $grnDate, $grnQtyRaw, $grnInvoiceNo, $grnRemarks);
-        }
-
-        db_save('inspections', [
-            'id' => ($editMode && $editInspectionId !== '') ? $editInspectionId : uid('INSP'),
-            'companyId' => $co['id'],
-            'grnId' => $g['id'],
-            'poId' => $g['poId'] ?? '',
-            'materialId' => $g['materialId'] ?? '',
-            'date' => $inspDate !== '' ? $inspDate : today(),
-            'result' => $result,
-            'item' => $itemName,
-            'inspector' => $inspector,
-            'remarks' => $remarks,
-            'receivedQty' => $recvQtyFloat,
-            'inspectedQty' => $inspectedQty,
-            'storedQty' => $storedQty,
-            'reportFiles' => $reportFilesData,
-        ]);
+        db_tx(function () use ($co, $g, $po, $materialId, $itemName, $inspector, $inspDate, $result, $remarks, $recvQtyFloat, $inspectedQty, $storedQty, $raiseReturn, $returnGrnId, $returnQty, $returnAmt, $returnReason, $material, $stocked, $editMode, $editInspectionId, $editReturnId, $reportFilesData) {
+        $inspId = ($editMode && $editInspectionId !== '') ? $editInspectionId : uid('INSP');
+        // Which return (if any) this inspection entry ends up linked to, so Delete and a later Edit can
+        // find it again by inspections.returnId instead of guessing from the GRN's most recent return.
+        $linkedReturnId = ($editMode && $editReturnId !== '') ? $editReturnId : null;
 
         if ($raiseReturn) {
             if ($editMode && $editReturnId !== '') {
@@ -251,33 +278,31 @@ if (is_post() && post('action') === 'save_all') {
                     'amount' => $returnAmt, 'date' => today(), 'reason' => $returnReason, 'status' => 'issued',
                 ]);
                 purchasing_sync_debitnote_ledger($dnId, 'Debit Note ' . $dnId . ' - ' . ($material['name'] ?? $po['item'] ?? ''), $returnAmt);
+                $linkedReturnId = $rtnId;
             }
         } elseif ($editMode && $editReturnId !== '') {
-            // "Raise Return" was unticked while editing an entry that previously had one - fully undo
-            // it, same restore-then-delete purchasing_grn_return_edit() itself starts with.
-            $oldR = db_find('returns', $editReturnId);
-            if ($oldR) {
-                $oldReturnGrnRowId = (string)($oldR['returnGrnRowId'] ?? '');
-                $oldGrnId = (string)($oldR['grnId'] ?? '');
-                $oldRecvQty = isset($oldR['recvQtyAdjusted']) ? (float)$oldR['recvQtyAdjusted'] : (float)($oldR['qty'] ?? 0);
-                $oldStockQty = isset($oldR['stockQtyAdjusted']) ? (float)$oldR['stockQtyAdjusted'] : 0.0;
-                if ($oldGrnId !== '' && $oldReturnGrnRowId !== '') {
-                    purchasing_grn_restore($oldReturnGrnRowId, $oldRecvQty);
-                } else {
-                    $oldPo = db_find('purchaseOrders', (string)($oldR['poId'] ?? ''));
-                    if ($oldPo && $oldRecvQty > 0.0001) {
-                        purchasing_po_restore_unstocked($oldPo, $oldRecvQty, (string)($oldR['materialId'] ?? ''), $oldPo['item'] ?? '');
-                        db_save('purchaseOrders', $oldPo);
-                    }
-                    if ($oldStockQty > 0.0001 && !empty($oldR['materialId'])) purchasing_adjust_stock((string)$oldR['materialId'], $oldStockQty);
-                }
-                if (!empty($oldR['debitNoteId'])) {
-                    foreach (array_filter(db_where('journalEntries', 'refId', $oldR['debitNoteId']), fn($j) => ($j['refType'] ?? '') === 'debitnote') as $j) db_delete('journalEntries', $j['id']);
-                    db_delete('debitNotes', $oldR['debitNoteId']);
-                }
-                db_delete('returns', $oldR['id']);
-            }
+            // "Raise Return" was unticked while editing an entry that previously had one - fully undo it.
+            purchasing_return_delete($editReturnId);
+            $linkedReturnId = null;
         }
+
+        db_save('inspections', [
+            'id' => $inspId,
+            'companyId' => $co['id'],
+            'grnId' => $g['id'],
+            'poId' => $g['poId'] ?? '',
+            'materialId' => $g['materialId'] ?? '',
+            'date' => $inspDate !== '' ? $inspDate : today(),
+            'result' => $result,
+            'item' => $itemName,
+            'inspector' => $inspector,
+            'remarks' => $remarks,
+            'receivedQty' => $recvQtyFloat,
+            'inspectedQty' => $inspectedQty,
+            'storedQty' => $storedQty,
+            'reportFiles' => $reportFilesData,
+            'returnId' => $linkedReturnId,
+        ]);
 
         if ($editMode) {
             // Target total, across every one of this GRN's own store-split rows - see
@@ -311,7 +336,11 @@ $grnOptions = [];
 foreach (db_where('grn', 'poId', $po['id']) as $row) {
     if ((string)($row['materialId'] ?? '') !== $materialId) continue;
     if (($row['kind'] ?? '') === 'return') continue; // a return's own row isn't a receipt to pick
-    $remaining = round((float)($row['qty'] ?? 0) - purchasing_grn_total_returned((string)$row['id']), 3);
+    // Remaining has to subtract whatever's already been stored to inventory too, not just returned -
+    // otherwise a GRN that's COMPLETED (fully returned + stored, see grn.php's own $completed) still
+    // shows a leftover "available" figure here even though nothing is actually left to return against it.
+    $storedForRow = (float)($row['storedQtyTotal'] ?? 0);
+    $remaining = round((float)($row['qty'] ?? 0) - purchasing_grn_total_returned((string)$row['id']) - $storedForRow, 3);
     if ($remaining <= 0.0001 && $row['id'] !== $g['id']) continue;
     $grnOptions[] = ['id' => (string)$row['id'], 'remaining' => purchasing_num($remaining)];
 }
@@ -323,31 +352,54 @@ $blendedRecv = purchasing_num(purchasing_po_line_unstocked_qty($po, $materialId)
 $savedInspections = db_where('inspections', 'grnId', $g['id']);
 usort($savedInspections, fn($a, $b) => strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? '')) ?: strcmp((string)($b['id'] ?? ''), (string)($a['id'] ?? '')));
 
-// "Inspection Edit": reached via the GRN list's own "Edit" action (?edit=1) - edits this GRN's own
-// receipt fields (Date / Qty / Invoice / Remarks) right here on the Inspection page, prefilled from
-// the database, instead of the separate list-page modal. Saves through the same purchasing_grn_edit()
-// as before (via grn.php's edit_grn handler), which still enforces the line's own received-qty cap.
+// "Inspection Edit": reached via the Saved Inspection Records' own "Edit" action (?edit=1) - prefills
+// the "New Inspection Entry" form below with an existing saved inspection instead of leaving it blank.
+// Unrelated to Receipt Details, which now has its own always-editable form/Save button further below.
 $editMode = get('edit') === '1';
-$editMaxQty = (float)($g['qty'] ?? 0);
+// Received Qty's own ceiling for the Receipt Details form below - this item's ordered qty minus
+// whatever's already received on every OTHER receipt against this same PO+material (purchasing_grn_edit()
+// itself is the authoritative check; this is just what the form's own max="" hints at).
+// Mirrors purchasing_grn_edit()'s own cap exactly (own-store-split rows excluded from "other received",
+// and no artificial 0 cap when this material isn't on any PO line item at all - e.g. a receipt logged
+// outside the normal "Receive Goods" flow, such as scrap returned from a rework job) so this hint never
+// promises a quantity Save would then reject.
+$ownStorePrefixForEdit = $g['id'] . '-stored-';
+$ownTotalForEdit = 0.0;
+foreach (($po['receipts'] ?? []) as $rc) {
+    $rid = (string)($rc['id'] ?? '');
+    if ($rid === $g['id'] || str_starts_with($rid, $ownStorePrefixForEdit)) $ownTotalForEdit += (float)($rc['qty'] ?? 0);
+}
+$ownTotalForEdit = round($ownTotalForEdit, 3);
 $lineOrderedForEdit = 0.0;
+$lineFoundForEdit = false;
 foreach (purchasing_po_lines($po) as $line) {
-    if ((string)($line['materialId'] ?? '') === $materialId) { $lineOrderedForEdit = (float)($line['qty'] ?? 0); break; }
+    if ((string)($line['materialId'] ?? '') === $materialId) { $lineOrderedForEdit = (float)($line['qty'] ?? 0); $lineFoundForEdit = true; break; }
 }
 $otherReceivedForEdit = 0.0;
 foreach (($po['receipts'] ?? []) as $rc) {
-    if (($rc['id'] ?? '') !== $g['id'] && (string)($rc['rawMaterialId'] ?? '') === $materialId) $otherReceivedForEdit += (float)($rc['qty'] ?? 0);
+    $rid = (string)($rc['id'] ?? '');
+    if ($rid !== $g['id'] && !str_starts_with($rid, $ownStorePrefixForEdit) && (string)($rc['rawMaterialId'] ?? '') === $materialId) $otherReceivedForEdit += (float)($rc['qty'] ?? 0);
 }
-$editMaxQty = max((float)($g['qty'] ?? 0), round($lineOrderedForEdit - $otherReceivedForEdit, 3));
-// In edit mode, prefill the inspection entry form below with the most recently saved inspection
-// (if any) instead of leaving it blank, so the current values are visible to correct.
-$prefillInsp = $editMode && $savedInspections ? $savedInspections[0] : null;
-// Inspected Qty's own default: the most recently saved inspection's own value - UNLESS Receipt Details'
-// Received Qty has since been changed (that saved inspection's own 'receivedQty' no longer matches this
-// GRN's current qty), or there's no saved inspection at all (0 records) - in both cases default to the
-// current Received Qty instead, so the form always starts from this GRN's real, current quantity.
-$prefillInspStale = $prefillInsp && abs((float)($prefillInsp['receivedQty'] ?? 0) - (float)($g['qty'] ?? 0)) > 0.0001;
-$inspectedQtyDefault = ($prefillInsp && !$prefillInspStale) ? ($prefillInsp['inspectedQty'] ?? $receivedQty) : $receivedQty;
-
+$editMaxQty = $lineFoundForEdit ? max((float)($g['qty'] ?? 0), round($lineOrderedForEdit - $otherReceivedForEdit, 3)) : $ownTotalForEdit;
+// In edit mode, prefill the inspection entry form below with whichever saved inspection the user
+// clicked Edit on (?inspId=...), or the most recently saved one when no inspId is given - instead of
+// leaving it blank, so the current values are visible to correct.
+$editInspId = (string)get('inspId');
+$prefillInsp = null;
+if ($editMode && $savedInspections) {
+    if ($editInspId !== '') {
+        foreach ($savedInspections as $r) { if ((string)($r['id'] ?? '') === $editInspId) { $prefillInsp = $r; break; } }
+    }
+    if (!$prefillInsp) $prefillInsp = $savedInspections[0];
+}
+// Shown next to the Inspected Qty label as a hint only (never auto-filled into the field itself) -
+// matches $grnOptions' own "remaining" for THIS GRN exactly (the same figure the "Select GRN" dropdown
+// below shows, and what Inspected Qty is actually validated against when it's the one selected by
+// default) - not a separately recomputed figure that can disagree with it.
+$inspectedQtyRemainder = $blendedRecv;
+foreach ($grnOptions as $go) {
+    if ($go['id'] === $g['id']) { $inspectedQtyRemainder = $go['remaining']; break; }
+}
 // In edit mode, also find this GRN's own most recent Return and most recent "Store Inventory" split
 // entry (if any), so the Raise Return / Store Inventory section is prefilled with what actually exists
 // in the database - and so save_all (below) knows exactly which return/store entry to update IN PLACE
@@ -358,9 +410,19 @@ $existingReturn = null;
 // rows, however many there are), via purchasing_grn_store_qty_edit().
 $existingStoreQty = (float)($g['storedQtyTotal'] ?? 0);
 if ($editMode) {
-    $grnReturns = db_where('returns', 'grnId', $g['id']);
-    usort($grnReturns, fn($a, $b) => strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? '')) ?: strcmp((string)($b['id'] ?? ''), (string)($a['id'] ?? '')));
-    $existingReturn = $grnReturns[0] ?? null;
+    // The inspection entry being edited carries its own returnId (see save_all below) - use THAT
+    // specific return, not just whichever return on this GRN happens to be newest, so editing one
+    // entry never accidentally shows/edits a different entry's return.
+    if ($prefillInsp && !empty($prefillInsp['returnId'])) {
+        $existingReturn = db_find('returns', (string)$prefillInsp['returnId']);
+    }
+    if (!$existingReturn) {
+        // Fallback for inspection entries saved before returnId existed - best guess is still the
+        // GRN's own most recent return.
+        $grnReturns = db_where('returns', 'grnId', $g['id']);
+        usort($grnReturns, fn($a, $b) => strcmp((string)($b['date'] ?? ''), (string)($a['date'] ?? '')) ?: strcmp((string)($b['id'] ?? ''), (string)($a['id'] ?? '')));
+        $existingReturn = $grnReturns[0] ?? null;
+    }
 }
 
 layout_start('grn');
@@ -371,45 +433,34 @@ layout_start('grn');
         <div><h3>Inspection Sheet</h3><div class="desc"><?= h($co['name']) ?> &middot; <?= h($g['id']) ?></div></div>
       </div>
     </div>
-    <!-- This GRN's own receipt info, pulled straight from the database. Read-only by default; the GRN
-         list's "Edit" action (?edit=1) swaps this card for an editable form, prefilled from the same
-         data, so Date / Qty / Invoice / Remarks can be corrected without leaving the Inspection page. -->
+    <!-- This GRN's own receipt info - directly editable here, with its own Save button, posting to the
+         same "Edit GRN" handler (pages/grn.php's edit_grn action -> purchasing_grn_edit()) the GRN
+         list's own Edit GRN modal uses - one place that actually changes a receipt, just reachable from
+         two different pages. returnTo=inspection brings Save back here instead of the GRN list. -->
     <div class="card-pp">
-      <div class="d-flex justify-content-between align-items-center" style="margin:0 0 10px">
-        <div class="nav-section" style="margin:0">Receipt Details</div>
-        <?php if (!$editMode): ?>
-        <a class="btn-soft" style="text-decoration:none;font-size:12px;padding:4px 10px" href="<?= h(url('grninspection', ['id' => $g['id'], 'edit' => 1])) ?>"><i class="fa-solid fa-pen me-1"></i>Edit</a>
-        <?php endif; ?>
-      </div>
-      <?php if ($editMode): ?>
-      <!-- No form/Save/Cancel of its own anymore - these fields submit together with the single
-           "New Inspection Entry" form below (id="inspectionForm") via the form="" attribute, since
-           nested <form> elements aren't valid HTML. One Save button for the whole page. -->
-      <div class="row g-3 mb-2">
-        <div class="col-6"><label class="form-label">GRN NO.</label><input class="form-control mono" value="<?= h($g['id']) ?>" disabled></div>
-        <div class="col-6"><label class="form-label">ITEM</label><input class="form-control" value="<?= h($itemName) ?>" disabled></div>
-        <div class="col-6">
-          <label class="form-label">RECEIVED QTY (Kg) *</label>
-          <input type="number" step="any" min="0.001" max="<?= h($editMaxQty) ?>" class="form-control" name="grnQty" id="grnEditQtyInput" form="inspectionForm" value="<?= h($receivedQty) ?>" required>
-          <div style="font-size:11px;color:var(--pp-stone-500);margin-top:3px;">Up to <?= h(purchasing_num($editMaxQty)) ?> Kg - this item's ordered qty minus what's already received on every other receipt.</div>
+      <div class="nav-section" style="margin:0 0 10px">Receipt Details</div>
+      <form method="post" action="<?= h(url('grn', ['tab' => 'grn', 'source' => 'po'])) ?>" id="receiptDetailsForm">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="edit_grn">
+        <input type="hidden" name="id" value="<?= h($g['id']) ?>">
+        <input type="hidden" name="returnTo" value="inspection">
+        <div class="row g-3 mb-2">
+          <div class="col-6"><label class="form-label">GRN NO.</label><input class="form-control mono" value="<?= h($g['id']) ?>" disabled></div>
+          <div class="col-6"><label class="form-label">ITEM</label><input class="form-control" value="<?= h($itemName) ?>" disabled></div>
+          <div class="col-6">
+            <label class="form-label">RECEIVED QTY (<?= h($materialUnit) ?>) *</label>
+            <input type="number" step="any" min="0.001" max="<?= h($editMaxQty) ?>" class="form-control" name="qty" id="grnEditQtyInput" value="<?= h($receivedQty) ?>" required>
+            <div style="font-size:11px;color:var(--pp-stone-500);margin-top:3px;">Up to <?= h(purchasing_num($editMaxQty)) ?> <?= h($materialUnit) ?> - this item's ordered qty minus what's already received on every other receipt.</div>
+          </div>
+          <div class="col-6"><label class="form-label">RECEIVED DATE</label><input type="date" class="form-control" name="date" value="<?= h($g['date'] ?? '') ?>"></div>
+          <div class="col-6"><label class="form-label">INVOICE / DC NO.</label><input type="text" class="form-control" name="invoiceNo" value="<?= h($g['invoiceNo'] ?? '') ?>"></div>
+          <div class="col-6"><label class="form-label">RECEIVED BY</label><input class="form-control" value="<?= h(($g['receivedBy'] ?? '') ?: '-') ?>" disabled></div>
+          <div class="col-12"><label class="form-label">REMARKS</label><input type="text" class="form-control" name="remarks" value="<?= h($g['remarks'] ?? '') ?>"></div>
         </div>
-        <div class="col-6"><label class="form-label">RECEIVED DATE</label><input type="date" class="form-control" name="grnDate" form="inspectionForm" value="<?= h($g['date'] ?? '') ?>"></div>
-        <div class="col-6"><label class="form-label">INVOICE / DC NO.</label><input type="text" class="form-control" name="grnInvoiceNo" form="inspectionForm" value="<?= h($g['invoiceNo'] ?? '') ?>"></div>
-        <div class="col-6"><label class="form-label">RECEIVED BY</label><input class="form-control" value="<?= h(($g['receivedBy'] ?? '') ?: '-') ?>" disabled></div>
-        <div class="col-12"><label class="form-label">REMARKS</label><input type="text" class="form-control" name="grnRemarks" form="inspectionForm" value="<?= h($g['remarks'] ?? '') ?>"></div>
-      </div>
-      <?php else: ?>
-      <?= stock_detail_grid([
-          ['GRN No.', h($g['id'])],
-          ['PO No.', h($g['poId'] ?? '-')],
-          ['Vendor', h(purchasing_vendor_name($g['vendorId'] ?? ''))],
-          ['Item', h($itemName)],
-          ['Received Qty', h($receivedQty) . ' Kg'],
-          ['Received Date', !empty($g['date']) ? h(fmt_date($g['date'])) : '-'],
-          ['Invoice / DC No.', h(($g['invoiceNo'] ?? '') ?: '-')],
-          ['Received By', h(($g['receivedBy'] ?? '') ?: '-')],
-      ]) ?>
-      <?php endif; ?>
+        <div class="d-flex gap-2 mt-2">
+          <button type="submit" class="btn btn-pp"><i class="fa-solid fa-floppy-disk me-1"></i>Save</button>
+        </div>
+      </form>
     </div>
     <!-- Every inspection ever saved against this GRN - a brand-new row per "Save Inspection" below,
          never an overwrite, read straight from the `inspections` table so it's always accurate and
@@ -418,17 +469,19 @@ layout_start('grn');
       <div class="nav-section" style="margin:0 0 10px">Saved Inspection Records (<?= count($savedInspections) ?>)</div>
       <div class="table-responsive">
       <table class="pp-table">
-        <thead><tr><th style="width:4%">#</th><th>Date</th><th>Inspector</th><th>Inspected</th><th>Accepted</th><th>Rejected</th><th>Stored</th><th>Result</th><th style="width:220px">Remarks</th><th>Report</th></tr></thead>
+        <thead><tr><th style="width:4%">#</th><th>Date</th><th>Inspector</th><th>Inspected</th><th>Qty Returned (<?= h($materialUnit) ?>)</th><th>Stored Inventory Qty (<?= h($materialUnit) ?>)</th><th>Result</th><th style="width:220px">Remarks</th><th>Report</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody>
-          <?php foreach ($savedInspections as $i => $r): ?>
+          <?php foreach ($savedInspections as $i => $r):
+              $rDateLabel = !empty($r['date']) ? fmt_date($r['date']) : 'unknown date';
+              $rReturn = !empty($r['returnId']) ? db_find('returns', (string)$r['returnId']) : null;
+          ?>
           <tr>
             <td class="mono" style="color:var(--pp-stone-400)"><?= $i + 1 ?></td>
-            <td><?= h(!empty($r['date']) ? fmt_date($r['date']) : '-') ?></td>
+            <td><?= h($rDateLabel !== 'unknown date' ? $rDateLabel : '-') ?></td>
             <td><?= h(($r['inspector'] ?? '') ?: '-') ?></td>
-            <td class="mono"><?= isset($r['inspectedQty']) ? h(purchasing_num($r['inspectedQty'])) . ' Kg' : '-' ?></td>
-            <td class="mono"><?= isset($r['acceptedQty']) ? h(purchasing_num($r['acceptedQty'])) . ' Kg' : '-' ?></td>
-            <td class="mono"><?= isset($r['rejectedQty']) ? h(purchasing_num($r['rejectedQty'])) . ' Kg' : '-' ?></td>
-            <td class="mono"><?= isset($r['storedQty']) ? h(purchasing_num($r['storedQty'])) . ' Kg' : '-' ?></td>
+            <td class="mono"><?= isset($r['inspectedQty']) ? h(purchasing_num($r['inspectedQty'])) . ' ' . h($materialUnit) : '-' ?></td>
+            <td class="mono"><?= $rReturn ? h(purchasing_num($rReturn['qty'] ?? 0)) . ' ' . h($materialUnit) : '-' ?></td>
+            <td class="mono"><?= isset($r['storedQty']) ? h(purchasing_num($r['storedQty'])) . ' ' . h($materialUnit) : '-' ?></td>
             <td><?php if (($r['result'] ?? '') !== ''): ?><span class="badge-pp <?= $r['result'] === 'Pass' ? 'badge-green' : 'badge-red' ?>"><?= h(strtoupper($r['result'])) ?></span><?php else: ?><span class="badge-pp badge-stone">NOT RECORDED</span><?php endif; ?></td>
             <td style="white-space:normal;max-width:220px"><div style="display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden" title="<?= h(($r['remarks'] ?? '') ?: '') ?>"><?= h(($r['remarks'] ?? '') ?: '-') ?></div></td>
             <td><?php
@@ -436,12 +489,25 @@ layout_start('grn');
               if ($repFiles) {
                   foreach ($repFiles as $rfi => $rf) {
                       if (empty($rf['dataUrl'])) continue;
-                      echo ($rfi > 0 ? ' ' : '') . '<a href="' . h($rf['dataUrl']) . '" target="_blank" rel="noopener" title="' . h($rf['name'] ?? '') . '"><i class="fa-solid fa-paperclip"></i></a>';
+                      echo ($rfi > 0 ? ' ' : '') . '<a href="#" data-preview="' . h($rf['dataUrl']) . '" data-download="' . h($rf['dataUrl']) . '" data-name="' . h($rf['name'] ?? '') . '" title="' . h($rf['name'] ?? '') . '"><i class="fa-solid fa-paperclip"></i></a>';
                   }
               } else {
                   echo '-';
               }
             ?></td>
+            <td style="white-space:nowrap;text-align:right">
+              <?php
+                $rHasReturn = !empty($r['returnId']);
+                $rStoredQty = round((float)($r['storedQty'] ?? 0), 3);
+                $rConfirmMsg = 'Delete this inspection record (' . $rDateLabel . ')?';
+                $rConfirmMsg .= $rHasReturn ? ' Its linked Return will also be deleted and reversed (receipt qty / stock restored, debit note removed).' : ' This entry has no Return linked to it.';
+                $rConfirmMsg .= $rStoredQty > 0.0001 ? (' ' . purchasing_num($rStoredQty) . ' ' . $materialUnit . ' it stored to Inventory / Stock will also be taken back out.') : ' It did not store anything to Inventory / Stock.';
+              ?>
+              <?= action_menu([
+                ['label' => 'Edit', 'icon' => 'fa-pen', 'href' => url('grninspection', ['id' => $g['id'], 'edit' => 1, 'inspId' => $r['id']]) . '#inspectionForm'],
+                ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => $selfUrl, 'fields' => ['action' => 'delete_inspection', 'inspId' => $r['id'] ?? ''], 'confirm' => $rConfirmMsg, 'confirmTitle' => ($rHasReturn || $rStoredQty > 0.0001) ? 'Delete Inspection Record and its linked records?' : 'Delete Inspection Record?', 'confirmLabel' => 'Delete', 'danger' => true],
+              ]) ?>
+            </td>
           </tr>
           <?php endforeach; ?>
           <?php if (!$savedInspections): ?>
@@ -481,8 +547,14 @@ layout_start('grn');
           </div>
         </div>
         <div class="mb-2">
-          <label class="form-label">INSPECTED QTY (Kg)</label>
-          <input type="number" step="any" min="0" max="<?= h($receivedQty) ?>" class="form-control" name="inspectedQty" id="inspInspectedQty" placeholder="e.g. <?= h($receivedQty) ?>" value="<?= h($inspectedQtyDefault) ?>">
+          <label class="form-label">INSPECTED QTY (<?= h($materialUnit) ?>) &mdash; Remainder Qty: <?= h($inspectedQtyRemainder) ?> <span style="color:#dc2626">*</span></label>
+          <!-- Blank for a brand-new entry - typed in manually, never auto-filled with the remainder
+               shown above (that's a hint only). Editing an existing saved entry (Saved Inspection
+               Records' own Edit icon) prefills it with THAT entry's own previously saved value, so
+               what's shown is what was actually saved, ready to correct - not recalculated from scratch.
+               The single mandatory field on this form besides the report file - every other field here
+               (Inspector Name, Remarks, Raise Return, etc.) stays optional. -->
+          <input type="number" step="any" min="0.001" max="<?= h($receivedQty) ?>" class="form-control" name="inspectedQty" id="inspInspectedQty" placeholder="Enter inspected qty" value="<?= h($prefillInsp['inspectedQty'] ?? '') ?>" required>
           <div style="font-size:11.5px;color:#dc2626;margin-top:4px;display:none" id="inspInspectedQtyErr"></div>
         </div>
         <div class="mb-3">
@@ -491,13 +563,25 @@ layout_start('grn');
         </div>
         <div class="mb-3">
           <label class="form-label">INSPECTION REPORT / PHOTO (PDF, JPG or PNG) *</label>
-          <input type="file" class="form-control" name="reportFile[]" id="inspReportFile" accept=".pdf,.jpg,.jpeg,.png" multiple>
+          <input type="file" class="form-control" name="reportFile[]" id="inspReportFile" accept=".pdf,.jpg,.jpeg,.png" multiple data-filepicker data-max-bytes="5242880">
           <?php
             $prefillReportFiles = !empty($prefillInsp['reportFiles']) && is_array($prefillInsp['reportFiles'])
                 ? $prefillInsp['reportFiles'] : (!empty($prefillInsp['reportFile']['name']) ? [$prefillInsp['reportFile']] : []);
           ?>
           <?php if ($prefillReportFiles): ?>
-          <div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:4px">Currently on file: <?= h(implode(', ', array_column($prefillReportFiles, 'name'))) ?>. New files are added to these - existing ones can't be removed here.</div>
+          <div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:6px">
+            Currently on file (click a name to view it; tick Remove to drop it on Save):
+            <div class="fp-list" style="margin-top:4px">
+              <?php foreach ($prefillReportFiles as $pfi => $pf): if (empty($pf['dataUrl'])) continue; ?>
+              <div class="fp-file">
+                <span class="fp-name" data-preview="<?= h($pf['dataUrl']) ?>" data-download="<?= h($pf['dataUrl']) ?>" data-name="<?= h($pf['name'] ?? '') ?>" style="cursor:pointer"><i class="fa-solid fa-file"></i> <?= h($pf['name'] ?? '') ?></span>
+                <label style="display:flex;align-items:center;gap:4px;font-weight:600;cursor:pointer;white-space:nowrap">
+                  <input type="checkbox" name="removeReportFile[]" value="<?= (int)$pfi ?>" style="width:14px;height:14px;margin:0"> Remove
+                </label>
+              </div>
+              <?php endforeach; ?>
+            </div>
+          </div>
           <?php else: ?>
           <div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:4px">Required - max 5 MB each. You can select multiple files.</div>
           <?php endif; ?>
@@ -510,7 +594,7 @@ layout_start('grn');
           <select class="form-select" name="returnGrnId" id="inspGrn">
             <option value="">All receipts (blended Recv total)</option>
             <?php $selectedGrnId = $existingReturn ? ($existingReturn['grnId'] ?? '') : $g['id']; ?>
-            <?php foreach ($grnOptions as $go): ?><option value="<?= h($go['id']) ?>" <?= $go['id'] === $selectedGrnId ? 'selected' : '' ?>><?= h($go['id']) ?> &mdash; <?= h($go['remaining']) ?> Kg available</option><?php endforeach; ?>
+            <?php foreach ($grnOptions as $go): ?><option value="<?= h($go['id']) ?>" <?= $go['id'] === $selectedGrnId ? 'selected' : '' ?>><?= h($go['id']) ?> &mdash; <?= h($go['remaining']) ?> <?= h($materialUnit) ?> available</option><?php endforeach; ?>
           </select>
         </div>
         <div class="mb-3" style="display:flex;align-items:center;gap:8px">
@@ -518,7 +602,7 @@ layout_start('grn');
           <label for="inspEnableReturn" style="font-size:12.5px;font-weight:600;margin:0">Raise Return (Unlock return fields only when clicking Raise Return.)</label>
         </div>
         <div class="mb-3">
-          <label class="form-label">QTY RETURNED (Kg) *</label>
+          <label class="form-label">QTY RETURNED (<?= h($materialUnit) ?>) *</label>
           <input type="number" step="any" min="1" class="form-control" name="returnQty" id="inspQty" placeholder="e.g. 5" value="<?= h($existingReturn['qty'] ?? '') ?>" <?= $existingReturn ? '' : 'disabled' ?>>
           <div style="font-size:11.5px;color:var(--pp-stone-400);margin-top:4px" id="inspQtyHint">Check "Raise Return" above to enter the return details.</div>
           <div style="font-size:11.5px;color:#dc2626;margin-top:4px;display:none" id="inspQtyErr"></div>
@@ -532,7 +616,7 @@ layout_start('grn');
           <textarea class="form-control" name="returnReason" id="inspReason" rows="3" placeholder="e.g. Dia out of tolerance" <?= $existingReturn ? '' : 'disabled' ?>><?= h($existingReturn['reason'] ?? '') ?></textarea>
         </div>
         <div class="mb-3">
-          <label class="form-label">STORED INVENTORY QTY (Kg)</label>
+          <label class="form-label">STORED INVENTORY QTY (<?= h($materialUnit) ?>)</label>
           <!-- Read-only: filled in automatically from Inspected Qty minus Qty Returned (see
                syncStoredQty() below) - never typed in directly. Still a real, enabled form field (not
                disabled) so its auto-computed value posts along with the rest of the form. -->
@@ -552,17 +636,24 @@ layout_start('grn');
       var grnOptions = <?= json_encode($grnOptions) ?>;
       var blendedRecv = <?= json_encode($blendedRecv) ?>;
       var rate = <?= json_encode($rate) ?>;
+      var materialUnit = <?= json_encode($materialUnit) ?>;
       // Editing an existing return: its own old qty is still counted as "already returned" in every
       // remaining/cap figure above (it's only reversed server-side once Save is actually submitted), so
       // add it back here too - otherwise the client-side cap would be tighter than what Save will
       // actually allow, and block legitimately re-entering the same or a larger qty.
       var existingReturnGrnId = <?= json_encode($existingReturn['grnId'] ?? '') ?>;
       var existingReturnQty = <?= json_encode((float)($existingReturn['qty'] ?? 0)) ?>;
+      // Editing an existing inspection entry: its own old Stored Inventory Qty is still baked into
+      // every "remaining"/"unstocked" figure above (it's only reversed server-side once Save is
+      // actually submitted) - add it back here too, the same way existingReturnQty is, so re-entering
+      // (or increasing) Inspected Qty on the same entry isn't blocked by its own prior contribution.
+      var existingStoredQty = <?= json_encode((float)($prefillInsp['storedQty'] ?? 0)) ?>;
       // Live-sync with the Receipt Details "Edit" form's own RECEIVED QTY field (a separate form/Save,
       // see above) - typing a new value there updates the caps every quantity field on this form is
       // validated against, without needing that other form to actually be saved first.
       var thisGrnId = <?= json_encode($g['id']) ?>;
       var returnedAgainstThisGrn = <?= json_encode(purchasing_grn_total_returned($g['id'])) ?>;
+      var storedAgainstThisGrn = <?= json_encode((float)($g['storedQtyTotal'] ?? 0)) ?>;
       var hasExistingReportFile = <?= json_encode(!empty($prefillReportFiles)) ?>;
 
       var grnSelect = document.getElementById('inspGrn');
@@ -595,6 +686,9 @@ layout_start('grn');
         if (existingReturnQty > 0 && (grnSelect.value === existingReturnGrnId || (!grnSelect.value && !existingReturnGrnId))) {
           base += existingReturnQty;
         }
+        if (existingStoredQty > 0) {
+          base += existingStoredQty;
+        }
         return base;
       }
       // Qty Returned's real allowed max: the selected GRN's available quantity, further narrowed down
@@ -612,7 +706,7 @@ layout_start('grn');
         var cappedByInspected = isFinite(inspected) && inspected > 0 && allowed === inspected;
         qtyInput.max = allowed > 0 ? allowed : 0;
         qtyHint.textContent = allowed > 0
-          ? ('Allowed: 1 to ' + allowed + ' Kg (' + (cappedByInspected ? 'Inspected Qty' : 'available quantity for the selected GRN') + ')')
+          ? ('Allowed: 1 to ' + allowed + ' ' + materialUnit + ' (' + (cappedByInspected ? 'Inspected Qty' : 'available quantity for the selected GRN') + ')')
           : 'No quantity available to return';
       }
       function recalcAmount() {
@@ -640,7 +734,7 @@ layout_start('grn');
         var cap = currentRecvQty();
         var val = parseFloat(input.value);
         if (!isFinite(val) || val < 0) { setFieldError(input, errEl, label + ' must be a valid number.'); return false; }
-        if (val > cap + 0.0001) { setFieldError(input, errEl, label + ' cannot exceed the available quantity for the selected GRN (' + cap + ' Kg).'); return false; }
+        if (val > cap + 0.0001) { setFieldError(input, errEl, label + ' cannot exceed the available quantity for the selected GRN (' + cap + ' ' + materialUnit + ').'); return false; }
         setFieldError(input, errEl, '');
         return true;
       }
@@ -663,8 +757,8 @@ layout_start('grn');
         var cappedByInspected = isFinite(inspected) && inspected > 0 && cap === inspected;
         var capNote = cappedByInspected ? 'Inspected Qty' : 'available quantity for the selected GRN';
         if (cap <= 0) { setFieldError(qtyInput, qtyErr, 'No quantity is available to return.'); return false; }
-        if (!isFinite(qtyVal) || qtyVal < 1) { setFieldError(qtyInput, qtyErr, 'Returned quantity must be at least 1 Kg.'); return false; }
-        if (qtyVal > cap) { setFieldError(qtyInput, qtyErr, 'Returned quantity cannot exceed the ' + capNote + ' (' + cap + ' Kg).'); return false; }
+        if (!isFinite(qtyVal) || qtyVal < 1) { setFieldError(qtyInput, qtyErr, 'Returned quantity must be at least 1 ' + materialUnit + '.'); return false; }
+        if (qtyVal > cap) { setFieldError(qtyInput, qtyErr, 'Returned quantity cannot exceed the ' + capNote + ' (' + cap + ' ' + materialUnit + ').'); return false; }
         setFieldError(qtyInput, qtyErr, '');
         return true;
       }
@@ -700,9 +794,10 @@ layout_start('grn');
       validateCap(inspectedQtyInput, inspectedQtyErr, 'Inspected Qty');
       syncStoredQty();
 
-      // Receipt Details' own RECEIVED QTY field (only present in edit mode) - typing a new value there
-      // updates this GRN's own entry in grnOptions and every quantity field's max/cap here, live, and
-      // clamps down anything already typed that would now exceed it.
+      // Receipt Details' own RECEIVED QTY field (its own separate form/Save button above) - typing a
+      // new value there updates this GRN's own entry in grnOptions and every quantity field's max/cap
+      // here, live, and clamps down anything already typed that would now exceed it - a preview only;
+      // nothing is actually saved until that card's own Save button is clicked.
       var grnEditQtyInput = document.getElementById('grnEditQtyInput');
       if (grnEditQtyInput) {
         grnEditQtyInput.addEventListener('input', function () {
@@ -710,7 +805,7 @@ layout_start('grn');
           if (!isFinite(newQty) || newQty < 0) return;
           for (var i = 0; i < grnOptions.length; i++) {
             if (grnOptions[i].id === thisGrnId) {
-              grnOptions[i].remaining = Math.max(0, Math.round((newQty - returnedAgainstThisGrn) * 1000) / 1000);
+              grnOptions[i].remaining = Math.max(0, Math.round((newQty - returnedAgainstThisGrn - storedAgainstThisGrn) * 1000) / 1000);
               break;
             }
           }

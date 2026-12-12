@@ -78,6 +78,8 @@ if ($trackedDiff > 0.5) {
     ];
 }
 
+$itemsPg = paginate($items, 20);
+
 // Print / PDF export
 if (get('export') === 'print') {
     $rows = [];
@@ -168,7 +170,7 @@ layout_start('customers');
           </tr>
         </thead>
         <tbody>
-        <?php foreach ($items as $idx => $it): ?>
+        <?php foreach ($itemsPg['rows'] as $idx => $it): $idx += $itemsPg['start']; ?>
           <tr>
             <td class="mono" style="color:var(--pp-stone-400)"><?= $idx + 1 ?></td>
             <td>
@@ -222,10 +224,11 @@ layout_start('customers');
           </tr>
         </tfoot>
       </table>
+      <?= pager_html($itemsPg) ?>
       <?php else: ?>
       <div class="empty-state" style="padding:48px 20px">
         <i class="fa-solid fa-circle-check" style="color:var(--pp-green);font-size:32px;margin-bottom:12px;display:block"></i>
-        <div style="font-size:15px;font-weight:700;color:var(--pp-stone-800)">No Outstanding Payments</div>
+        <div style="font-size:15px;font-weight:700;color:#1C1917">No Outstanding Payments</div>
         <div style="font-size:12px;color:var(--pp-stone-500);margin-top:4px">All customer dues, invoices, and closing balances are fully settled.</div>
       </div>
       <?php endif; ?>

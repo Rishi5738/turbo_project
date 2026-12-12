@@ -22,26 +22,6 @@ if (get('export') === 'csv') {
     csv_download($co['code'] . '_Cycle_Time_Report.csv', ['Job Card ID', 'Date', 'Machine', 'Operation No', 'Process Type', 'Qty Produced', 'Expected / Hour'], $rows);
 }
 
-$blank = fn() => ['qty' => 0, 'actual' => 0, 'expected' => 0, 'count' => 0];
-$byOp = []; foreach ([1, 2, 3, 4, 5, 6] as $n) $byOp[$n] = $blank();
-$unassigned = $blank();
-foreach ($entries as $e) {
-    $ratePerHour = (float)($ptExpected($e['processType'] ?? null) ?? 0);
-    $hours = core_hour_slot_hours((string)($e['hour'] ?? ''));
-    $expected = $ratePerHour * $hours;
-    $op = (int)($e['operationNo'] ?? 0);
-    $q = (float)($e['qtyProduced'] ?? 0);
-    $b = ($op && isset($byOp[$op])) ? $op : null;
-    $ref = &$unassigned;
-    if ($b !== null) $ref = &$byOp[$b];
-    $ref['qty'] += $q; $ref['actual'] += $q; $ref['expected'] += $expected; $ref['count']++;
-    unset($ref);
-}
-$rows = [];
-foreach ($byOp as $n => $r) $rows[] = ['label' => core_ordinal($n) . ' Operation'] + $r;
-if ($unassigned['count']) $rows[] = ['label' => 'Unassigned (legacy entries)'] + $unassigned;
-$rows = array_values(array_filter($rows, fn($r) => $r['count'] > 0));
-
 layout_start('reportCycleTime');
 ?>
     <div class="page-head">
@@ -50,16 +30,45 @@ layout_start('reportCycleTime');
     </div>
     <div class="card-pp">
       <table class="pp-table">
-        <thead><tr><th>Operation</th><th>Quantity</th><th>Actual Production</th><th>Expected Production</th><th>Efficiency</th></tr></thead>
-        <tbody>
-        <?php foreach ($rows as $r):
-            $eff = $r['expected'] ? (int)round($r['actual'] / $r['expected'] * 100) : null; ?>
-          <tr><td><?= h($r['label']) ?></td><td class="mono"><?= h(core_num($r['qty'])) ?></td><td class="mono"><?= h(core_num($r['actual'])) ?></td><td class="mono"><?= $r['expected'] ? h(core_num($r['expected'])) : '-' ?></td>
-            <td><?php if ($eff !== null): ?><span class="badge-pp <?= $eff >= 100 ? 'badge-green' : ($eff >= 75 ? 'badge-amber' : 'badge-red') ?>"><?= $eff ?>%</span><?php else: ?>-<?php endif; ?></td></tr>
-        <?php endforeach; if (!$rows): ?>
-          <tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No Machining entries logged yet</div></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <thead><tr><th>Operation</th><th>Quantity</th><th>Expected Production</th><th>Efficiency</th></tr></thead>
+        <tbody id="cycleRepTbody"><tr><td colspan="4"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
       </table>
     </div>
+<script>
+(function () {
+  var BASE = window.APP_BASE_URL || '';
+  var tbody = document.getElementById('cycleRepTbody');
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+  function num(v) { var f = Number(v) || 0; return f === Math.trunc(f) ? String(Math.trunc(f)) : String(f); }
+
+  function render(rows) {
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state"><i class="fa-solid fa-inbox"></i>No Machining entries logged yet</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    rows.forEach(function (r) {
+      var eff = r.expected ? Math.round(r.actual / r.expected * 100) : null;
+      var effCell = '-';
+      if (eff !== null) {
+        var cls = eff >= 100 ? 'badge-green' : (eff >= 75 ? 'badge-amber' : 'badge-red');
+        effCell = '<span class="badge-pp ' + cls + '">' + eff + '%</span>';
+      }
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td>' + esc(r.label) + '</td>' +
+        '<td class="mono">' + esc(num(r.qty)) + '</td>' +
+        '<td class="mono">' + (r.expected ? esc(num(r.expected)) : '-') + '</td>' +
+        '<td>' + effCell + '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  fetch(BASE + '/api/reports.php?type=cycletime', { credentials: 'same-origin' })
+    .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+    .then(function (res) { if (res.ok) render(res.data.rows || []); else tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state">' + (res.data.error || 'Could not load report.') + '</div></td></tr>'; })
+    .catch(function () { tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state">Could not load report.</div></td></tr>'; });
+})();
+</script>
 <?php layout_end();

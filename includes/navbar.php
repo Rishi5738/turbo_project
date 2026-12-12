@@ -8,7 +8,8 @@ $__notifItems = notifications_list($__co['id'] ?? '');
 $__notifCount = notifications_unread_count($__co['id'] ?? '');
 ?>
 <div class="topbar" id="topbar">
-    <div class="brand brand-top"><?php if (!empty($__co['logo'])): ?><img src="<?php echo h($__co['logo']); ?>" style="width:30px;height:30px;flex:0 0 30px;object-fit:cover;border-radius:8px"><?php else: ?><div class="sq">TG</div><?php endif; ?> Turbo Group ERP</div>
+    <button type="button" class="sidebar-toggle-btn" id="sidebarToggleBtn" aria-label="Toggle menu" aria-controls="sidebar" aria-expanded="false"><i class="fa-solid fa-bars"></i></button>
+    <div class="brand brand-top"><?php if (!empty($__co['logo'])): ?><img src="<?php echo h($__co['logo']); ?>" style="width:30px;height:30px;flex:0 0 30px;object-fit:cover;border-radius:8px"><?php else: ?><div class="sq">TG</div><?php endif; ?> <span class="brand-top-label">Turbo Group ERP</span></div>
     <form method="post" action="<?php echo h(BASE_URL . '/switch-company.php'); ?>" class="company-switch-form">
       <?php echo csrf_field(); ?>
       <input type="hidden" name="back" value="<?php echo h($_SERVER['REQUEST_URI']); ?>">
@@ -19,6 +20,11 @@ $__notifCount = notifications_unread_count($__co['id'] ?? '');
       </select>
       <button type="submit" class="company-switch-go" title="Switch company"><i class="fa-solid fa-right-left"></i></button>
     </form>
+    <label class="topbar-search" for="topbarSearchInput">
+      <i class="fa-solid fa-magnifying-glass"></i>
+      <input type="text" id="topbarSearchInput" placeholder="Search anything...">
+      <kbd>Ctrl K</kbd>
+    </label>
     <div class="spacer"></div>
     <details class="action-menu notif-bell" id="notifBell">
       <summary class="notif-bell-btn" title="Notifications">
@@ -42,13 +48,21 @@ $__notifCount = notifications_unread_count($__co['id'] ?? '');
         <?php if (!$__notifItems): ?><div class="notif-bell-empty">No notifications right now.</div><?php endif; ?>
       </div>
     </details>
-    <span class="role-chip"><?php echo h(strtoupper($__roleLabels[current_user_role()] ?? '')); ?></span>
     <div class="userbox">
       <i class="fa-solid fa-circle-user" style="font-size:18px;color:var(--pp-stone-500)"></i>
       <span><?php echo h(current_user_name()); ?></span>
+      <span class="role-chip"><?php echo h(strtoupper($__roleLabels[current_user_role()] ?? '')); ?></span>
       <form method="post" action="<?php echo h(BASE_URL . '/logout.php'); ?>" class="logout-form">
         <?php echo csrf_field(); ?>
         <button type="submit" class="logout-btn" title="Logout"><i class="fa-solid fa-power-off"></i></button>
       </form>
     </div>
 </div>
+<script>
+document.addEventListener('keydown', function (e) {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    var el = document.getElementById('topbarSearchInput');
+    if (el) { e.preventDefault(); el.focus(); }
+  }
+});
+</script>

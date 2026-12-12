@@ -57,9 +57,8 @@ if (is_post()) {
     ];
     $error = null;
     if ($name === '') $error = 'Customer name is required';
-    elseif (trim($data['contactPerson']) === '') $error = 'Contact person is required';
-    elseif ($e = validate_email($data['email'], true, 'Email')) $error = $e;
-    elseif ($e = validate_phone($data['phone'], true, 'Phone number')) $error = $e;
+    elseif ($e = validate_email($data['email'], false, 'Email')) $error = $e;
+    elseif ($e = validate_phone($data['phone'], false, 'Phone number')) $error = $e;
     elseif ($data['altPhone'] !== '' && ($e = validate_phone($data['altPhone'], false, 'Alternate phone number'))) $error = $e;
     elseif ($e = validate_gstin($data['gstin'], true, 'GSTIN')) $error = $e;
     elseif ($data['pan'] !== '' && ($e = validate_pan($data['pan'], false, 'PAN'))) $error = $e;
@@ -143,9 +142,9 @@ layout_start('customers');
       <div class="row g-3">
         <div class="col-7"><label class="form-label">CUSTOMER / COMPANY NAME *</label><input class="form-control" name="custName" value="<?= h($val('name')) ?>" placeholder="e.g. Ashok Leyland Ltd" required></div>
         <div class="col-2"><label class="form-label">TYPE</label><select class="form-select" name="custType" <?= managed_select_attrs('customerType') ?>><?php foreach ($typeOpts as $t): ?><option <?= $curType === $t ? 'selected' : '' ?>><?= h($t) ?></option><?php endforeach; ?></select></div>
-        <div class="col-3"><label class="form-label">PHONE *</label><input class="form-control" name="custPhone" id="custPhone" maxlength="10" inputmode="numeric" value="<?= h($val('phone')) ?>" placeholder="10-digit mobile number" required></div>
-        <div class="col-4"><label class="form-label">CONTACT PERSON *</label><input class="form-control" name="custContact" value="<?= h($val('contactPerson')) ?>" placeholder="Contact person name" required></div>
-        <div class="col-4"><label class="form-label">EMAIL *</label><input type="email" class="form-control" name="custEmail" id="custEmail" value="<?= h($val('email')) ?>" placeholder="email@company.com" required></div>
+        <div class="col-3"><label class="form-label">PHONE</label><input class="form-control" name="custPhone" id="custPhone" maxlength="10" inputmode="numeric" value="<?= h($val('phone')) ?>" placeholder="10-digit mobile number"></div>
+        <div class="col-4"><label class="form-label">CONTACT PERSON</label><input class="form-control" name="custContact" value="<?= h($val('contactPerson')) ?>" placeholder="Contact person name"></div>
+        <div class="col-4"><label class="form-label">EMAIL</label><input type="email" class="form-control" name="custEmail" id="custEmail" value="<?= h($val('email')) ?>" placeholder="email@company.com"></div>
         <div class="col-4"><label class="form-label">ALTERNATE PHONE</label><input class="form-control" name="custAltPhone" id="custAltPhone" maxlength="10" inputmode="numeric" value="<?= h($val('altPhone')) ?>" placeholder="Optional 10-digit mobile number"></div>
         <div class="col-4"><label class="form-label">GSTIN *</label><input class="form-control mono" name="custGstin" id="custGstin" maxlength="15" value="<?= h($val('gstin')) ?>" placeholder="33AAACA1234B1Z9" required></div>
         <div class="col-4"><label class="form-label">PAN</label><input class="form-control mono" name="custPan" id="custPan" maxlength="10" value="<?= h($val('pan')) ?>" placeholder="AAACA1234B"></div>
@@ -316,17 +315,7 @@ layout_start('customers');
       nameInput.focus();
       return;
     }
-    if (!contactInput.value.trim()) {
-      showError('Contact Person is a mandatory field.');
-      contactInput.focus();
-      return;
-    }
-    if (!phoneInput || !phoneInput.value.trim()) {
-      showError('Phone number is a mandatory field.');
-      if (phoneInput) phoneInput.focus();
-      return;
-    }
-    if (!/^\d{10}$/.test(phoneInput.value.trim())) {
+    if (phoneInput && phoneInput.value.trim() && !/^\d{10}$/.test(phoneInput.value.trim())) {
       showError('Phone number must be exactly 10 digits (numbers only).');
       phoneInput.focus();
       return;
@@ -336,12 +325,7 @@ layout_start('customers');
       altPhoneInput.focus();
       return;
     }
-    if (!emailInput.value.trim()) {
-      showError('Email is a mandatory field.');
-      emailInput.focus();
-      return;
-    }
-    if (!/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(emailInput.value.trim())) {
+    if (emailInput && emailInput.value.trim() && !/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(emailInput.value.trim())) {
       showError('Please enter a valid email address (e.g. name@company.com).');
       emailInput.focus();
       return;

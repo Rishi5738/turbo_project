@@ -57,13 +57,12 @@ layout_start('saleorders');
       <input type="hidden" name="id" value="<?= h($so['id'] ?? '') ?>">
       <div id="soFormError" class="pp-flash pp-flash-error" style="display:none;animation:none"></div>
       <div class="row g-3">
-        <div class="col-6"><label class="form-label">CUSTOMER *</label>
+        <div class="col-12"><label class="form-label">CUSTOMER *</label>
           <select class="form-select" name="soCustomer">
             <option value="" disabled <?= $g('customerId') === '' ? 'selected' : '' ?>>Select Customer...</option>
             <?php foreach ($custs as $c): ?><option value="<?= h($c['id']) ?>" <?= $g('customerId') === $c['id'] ? 'selected' : '' ?>><?= h($c['name'] ?? '') ?></option><?php endforeach; ?>
           </select>
         </div>
-        <div class="col-6"><label class="form-label">CLIENT PO NUMBER</label><input class="form-control" name="soClientPO" placeholder="Client's PO reference no." value="<?= h($g('clientPO')) ?>"></div>
 
         <div class="col-12">
           <label class="form-label">LINE ITEMS *</label>
@@ -77,15 +76,16 @@ $soUnitOptions = stock_unit_options();
 ?>
           <datalist id="soItemOptions"><?php foreach ($soPool as $it): ?><option value="<?= h($it) ?>"><?php endforeach; ?></datalist>
           <div class="table-responsive">
-            <table class="pp-table" id="soLineItemsTable">
+            <table class="pp-table" id="soLineItemsTable" style="table-layout:fixed;min-width:1260px">
               <thead><tr>
-                <th style="min-width:200px">Item</th>
-                <th style="width:100px">HSN Code</th>
-                <th style="width:110px">Revision No.</th>
-                <th style="width:150px">Drawing No.</th>
-                <th style="width:90px">Qty</th>
+                <th style="width:170px">Item</th>
+                <th style="width:90px">HSN Code</th>
+                <th style="width:100px">Revision No.</th>
+                <th style="width:130px">Drawing No.</th>
+                <th style="width:130px">Client PO No.</th>
+                <th style="width:80px">Qty</th>
                 <th style="width:90px">Unit</th>
-                <th style="width:120px">Rate / Cost (₹)</th>
+                <th style="width:110px">Rate / Cost (₹)</th>
                 <th style="width:90px">GST %</th>
                 <th style="width:130px;text-align:right">Line Total</th>
                 <th style="width:36px"></th>
@@ -111,6 +111,7 @@ $soUnitOptions = stock_unit_options();
                   <td><input class="form-control mono so-line-hsn" placeholder="—" readonly></td>
                   <td></td>
                   <td></td>
+                  <td></td>
                   <td><input type="number" step="any" min="0" class="form-control so-line-qty" value="<?= h($l['qty'] ?? '') ?>" placeholder="0"></td>
                   <td><input class="form-control mono so-line-unit" value="<?= h($l['unit'] ?? '') ?>" placeholder="—" readonly></td>
                   <td><input type="number" step="any" min="0" class="form-control so-line-rate" value="<?= h($l['cost'] ?? '') ?>" placeholder="0.00" title="Cost per unit (optional) - feeds the linked Material Supply entry's own cost, shown as MATERIAL COST on the Invoice"></td>
@@ -121,6 +122,7 @@ $soUnitOptions = stock_unit_options();
                   <td><input class="form-control mono so-line-hsn" name="soLineHsn[]" maxlength="20" value="<?= h($l['hsn'] ?? '') ?>" placeholder="e.g. 7326"></td>
                   <td><input class="form-control so-line-revision" name="soLineRevision[]" maxlength="50" value="<?= h($l['revisionNo'] ?? '') ?>" placeholder="e.g. Rev-A"></td>
                   <td><input class="form-control so-line-drawing" name="soLineDrawing[]" maxlength="100" value="<?= h($l['drawingNo'] ?? '') ?>"></td>
+                  <td><input class="form-control so-line-clientpo" name="soLineClientPO[]" maxlength="100" placeholder="Client's PO ref." value="<?= h($l['clientPO'] ?? '') ?>"></td>
                   <td><input type="number" step="1" min="1" class="form-control so-line-qty" name="soLineQty[]" value="<?= h($l['qty'] ?? '') ?>" placeholder="0" onkeydown="if(['.', 'e', 'E', '-', '+'].includes(event.key)) event.preventDefault();"></td>
                   <?php
                     $lineUnit = (string)($l['unit'] ?? '');
@@ -292,8 +294,9 @@ $soUnitOptions = stock_unit_options();
           '<td><input class="form-control mono so-line-hsn" name="soLineHsn[]" maxlength="20" placeholder="e.g. 7326" value="' + escapeHtml(l.hsn) + '"></td>' +
           '<td><input class="form-control so-line-revision" name="soLineRevision[]" maxlength="50" placeholder="e.g. Rev-A" value="' + escapeHtml(l.revisionNo) + '"></td>' +
           '<td><input class="form-control so-line-drawing" name="soLineDrawing[]" maxlength="100" value="' + escapeHtml(l.drawingNo) + '"></td>' +
+          '<td><input class="form-control so-line-clientpo" name="soLineClientPO[]" maxlength="100" placeholder="Client\'s PO ref." value="' + escapeHtml(l.clientPO) + '"></td>' +
           '<td><input type="number" step="1" min="1" class="form-control so-line-qty" name="soLineQty[]" placeholder="0" value="' + escapeHtml(l.qty) + '"></td>' +
-          '<td><select class="form-select so-line-unit" name="soLineUnit[]">' + unitOptionsHtml(l.unit || '') + '</select></td>' +
+          '<td><select class="form-select so-line-unit" name="soLineUnit[]" data-manage="materialUnits" data-manage-url="<?= h(url('optionlist')) ?>" data-csrf="<?= h(csrf_token()) ?>">' + unitOptionsHtml(l.unit || '') + '</select></td>' +
           '<td><input type="number" step="any" min="0" class="form-control so-line-rate" name="soLineRate[]" placeholder="0.00" value="' + escapeHtml(l.rate) + '"></td>' +
           '<td><select class="form-select so-line-gst" title="This line\'s own GST % — automatically split equally into CGST and SGST for this line">' + gstOptionsHtml(l.gst || currentGstPct()) + '</select></td>' +
           '<td class="mono so-line-total" style="text-align:right">₹ 0.00</td>';
@@ -427,12 +430,13 @@ $soUnitOptions = stock_unit_options();
           var hsn = tr.querySelector('.so-line-hsn').value.trim();
           var revisionNo = tr.querySelector('.so-line-revision').value.trim();
           var drawingNo = tr.querySelector('.so-line-drawing').value.trim();
+          var clientPO = tr.querySelector('.so-line-clientpo').value.trim();
           var qty = tr.querySelector('.so-line-qty').value.trim();
           var lineUnit = tr.querySelector('.so-line-unit').value.trim();
           var rate = tr.querySelector('.so-line-rate').value.trim();
           var gst = tr.querySelector('.so-line-gst').value.trim();
           if (item === '' && qty === '' && rate === '') return;
-          lines.push({ type: 'company', item: item, hsn: hsn, revisionNo: revisionNo, drawingNo: drawingNo, qty: qty, unit: lineUnit, rate: rate, gst: gst });
+          lines.push({ type: 'company', item: item, hsn: hsn, revisionNo: revisionNo, drawingNo: drawingNo, clientPO: clientPO, qty: qty, unit: lineUnit, rate: rate, gst: gst });
         });
         return lines;
       };
@@ -447,10 +451,71 @@ $soUnitOptions = stock_unit_options();
       var soId = <?= json_encode($so['id'] ?? '') ?>;
       var billCopyCount = <?= json_encode(count($billCopies)) ?>;
 
+      var lastFieldError = null;
+
+      function clearLastFieldError() {
+        if (lastFieldError && window.PPValidator) window.PPValidator.clearFieldError(lastFieldError);
+        lastFieldError = null;
+      }
+
+      // Maps a validation message to the input/select it's actually about and puts the red
+      // border + inline message on that field (via form-validate.js's own showFieldError), in
+      // addition to the banner — so the user doesn't have to hunt for what's wrong.
+      function highlightField(msg) {
+        clearLastFieldError();
+        if (!window.PPValidator || !msg) return;
+
+        var lineMatch = /^Line (\d+)\b/.exec(msg);
+        var el = null;
+        if (lineMatch) {
+          var rows = tbodyEl().querySelectorAll('tr.so-line-row');
+          var row = rows[parseInt(lineMatch[1], 10) - 1];
+          if (row) {
+            if (/material/i.test(msg)) el = row.querySelector('.so-line-item');
+            else if (/quantity/i.test(msg)) el = row.querySelector('.so-line-qty');
+            else if (/\bcost\b/i.test(msg)) el = row.querySelector('.so-line-rate');
+            else if (/item|description/i.test(msg)) el = row.querySelector('.so-line-item');
+            else if (/hsn/i.test(msg)) el = row.querySelector('.so-line-hsn');
+            else if (/revision/i.test(msg)) el = row.querySelector('.so-line-revision');
+            else if (/drawing/i.test(msg)) el = row.querySelector('.so-line-drawing');
+            else if (/client po/i.test(msg)) el = row.querySelector('.so-line-clientpo');
+            else if (/unit/i.test(msg)) el = row.querySelector('.so-line-unit');
+            else if (/gst/i.test(msg)) el = row.querySelector('.so-line-gst');
+            else if (/\brate\b/i.test(msg)) el = row.querySelector('.so-line-rate');
+          }
+        } else if (/customer/i.test(msg)) {
+          el = form.querySelector('[name="soCustomer"]');
+        } else if (/order date/i.test(msg)) {
+          el = form.querySelector('[name="soOrderDate"]');
+        } else if (/delivery (due )?date/i.test(msg)) {
+          el = form.querySelector('[name="soDueDate"]');
+        } else if (/advance received/i.test(msg)) {
+          el = document.getElementById('soAdvanceVisible');
+        } else if (/payment terms/i.test(msg)) {
+          el = form.querySelector('[name="soPaymentTermsInput"]');
+        } else if (/delivery terms/i.test(msg)) {
+          el = form.querySelector('[name="soDeliveryTerms"]');
+        } else if (/special instructions/i.test(msg)) {
+          el = form.querySelector('[name="soInstructions"]');
+        } else if (/sale order bill|file ".*"/i.test(msg)) {
+          el = form.querySelector('[name="soBill"]');
+        }
+
+        if (el) {
+          window.PPValidator.showFieldError(el, msg);
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.focus({ preventScroll: true });
+          lastFieldError = el;
+        }
+      }
+
+      function tbodyEl() { return document.getElementById('soLineItemsBody'); }
+
       function showError(msg) {
         errBox.textContent = msg;
         errBox.style.display = '';
-        errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        highlightField(msg);
+        if (!lastFieldError) errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
 
       function readFileAsDataUrl(file) {
@@ -465,6 +530,7 @@ $soUnitOptions = stock_unit_options();
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         errBox.style.display = 'none';
+        clearLastFieldError();
 
         var orderDate = (form.querySelector('input[name="soOrderDate"]').value || '').trim();
         var dueDate = (form.querySelector('input[name="soDueDate"]').value || '').trim();
@@ -514,7 +580,7 @@ $soUnitOptions = stock_unit_options();
           return;
         }
 
-        var skipKeys = ['soBill', 'removeBill[]', 'soLineItem[]', 'soLineHsn[]', 'soLineDrawing[]', 'soLineQty[]', 'soLineUnit[]', 'soLineRate[]'];
+        var skipKeys = ['soBill', 'removeBill[]', 'soLineItem[]', 'soLineHsn[]', 'soLineDrawing[]', 'soLineClientPO[]', 'soLineQty[]', 'soLineUnit[]', 'soLineRate[]'];
         var fd = new FormData(form);
         var payload = {};
         fd.forEach(function (v, k) { if (skipKeys.indexOf(k) === -1) payload[k] = v; });

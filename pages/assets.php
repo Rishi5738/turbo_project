@@ -80,9 +80,6 @@ $filtered = array_values(array_filter($all, function ($a) use ($q, $status, $dat
 }));
 
 $p = paginate($filtered, 10);
-
-$catCounts = [];
-foreach ($all as $a) if (!empty($a['categoryId'])) $catCounts[$a['categoryId']] = ($catCounts[$a['categoryId']] ?? 0) + 1;
 ?>
     <div class="page-head">
       <div><h3>Asset Management</h3><div class="desc"><?= h($co['name']) ?> &middot; machinery, vehicles, tools &amp; other company assets</div></div>
@@ -93,8 +90,6 @@ foreach ($all as $a) if (!empty($a['categoryId'])) $catCounts[$a['categoryId']] 
         <a class="btn btn-pp" href="<?= h(url('assetform')) ?>" style="text-decoration:none"><i class="fa-solid fa-plus me-1"></i>New Asset</a>
       </div>
     </div>
-    <div class="stat-strip"><?php foreach ($cats as $c): ?><div class="chip"><?= h($c['name']) ?>: <b><?= $catCounts[$c['id']] ?? 0 ?></b></div><?php endforeach; ?></div>
-
     <?= filter_bar_html('Search by asset code or name…', [
         ['param' => 'status', 'label' => 'Status', 'options' => ['' => 'All Status', 'active' => 'Active', 'maintenance' => 'Under Maintenance', 'retired' => 'Retired']],
     ], 'q', [], [

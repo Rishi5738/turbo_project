@@ -83,7 +83,7 @@ function hrms_att_table(array $emps, array $recs, string $emptyText): void { ?>
 function bio_devices_modal(): void {
     $devices = bio_devices(); ?>
     <div id="bioDevicesModal" style="display:none;position:fixed;inset:0;background:rgba(15,15,15,.45);z-index:1000;align-items:center;justify-content:center" onclick="if(event.target===this)this.style.display='none'">
-      <div class="card-pp" style="width:640px;max-width:94vw;max-height:88vh;overflow:auto;background:#fff">
+      <div class="card-pp" style="width:640px;max-width:94vw;max-height:88vh;overflow:auto;background:var(--pp-card)">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0"><i class="fa-solid fa-server me-1"></i>Biometric Devices</h5>
           <button type="button" class="icon-btn" onclick="document.getElementById('bioDevicesModal').style.display='none'"><i class="fa-solid fa-xmark"></i></button>
@@ -213,6 +213,20 @@ if ($tab === 'daily') {
     <span id="bioLastChecked" style="display:none"></span>
     <div id="bioLiveFeed" style="display:none"></div>
 
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="attSearch" class="list-search-box" placeholder="Search by employee or biometric ID…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:180px"><label>Status</label>
+        <select class="form-select form-select-sm" id="attStatusFilter">
+          <option value="">All Status</option>
+          <option value="in">Checked In</option>
+          <option value="out">Checked Out</option>
+          <option value="absent">Absent</option>
+        </select>
+      </div>
+    </div></div>
     <div class="card-pp card-flush">
       <table class="pp-table">
         <thead><tr>
@@ -270,7 +284,7 @@ if ($tab === 'daily') {
 
     <!-- ── Member Detail Modal ──────────────────────────────────────── -->
     <div id="attMemberPanel" style="display:none;position:fixed;inset:0;z-index:1050;background:rgba(0,0,0,.45);overflow-y:auto" onclick="if(event.target===this)attCloseMember()">
-      <div style="background:#fff;border-radius:14px;width:min(820px,96vw);margin:40px auto;box-shadow:0 20px 60px rgba(0,0,0,.18);overflow:hidden">
+      <div style="background:var(--pp-card);border-radius:14px;width:min(820px,96vw);margin:40px auto;box-shadow:0 20px 60px rgba(0,0,0,.18);overflow:hidden">
 
         <!-- modal header -->
         <div style="display:flex;align-items:center;gap:12px;padding:16px 20px;border-bottom:1px solid var(--pp-stone-100)">
@@ -358,6 +372,28 @@ if ($tab === 'daily') {
                '<span style="color:' + col + ';font-weight:600">' + t + '</span>';
       }
 
+      /* ── search/status filter over the live-polled rows ─────────── */
+      var lastAttRows = [];
+      var attSearchEl = document.getElementById('attSearch');
+      var attStatusEl = document.getElementById('attStatusFilter');
+
+      function filteredAttRows() {
+        var q = (attSearchEl && attSearchEl.value || '').trim().toLowerCase();
+        var status = attStatusEl ? attStatusEl.value : '';
+        return lastAttRows.filter(function (r) {
+          var lastDir = r.lastDirection || (r.outTime ? 'out' : (r.inTime ? 'in' : ''));
+          var hasPunched = !!(r.inTime || lastDir);
+          var rowStatus = !hasPunched ? 'absent' : (lastDir === 'in' ? 'in' : 'out');
+          if (status && rowStatus !== status) return false;
+          if (!q) return true;
+          var hay = ((r.name || '') + ' ' + (r.bioId || '')).toLowerCase();
+          return hay.indexOf(q) !== -1;
+        });
+      }
+
+      if (attSearchEl) attSearchEl.addEventListener('input', function () { renderRows(filteredAttRows()); });
+      if (attStatusEl) attStatusEl.addEventListener('change', function () { renderRows(filteredAttRows()); });
+
       /* Redraw attendance table rows — 7 columns: # Employee BioID Date In Out Status */
       function renderRows(rows) {
         var tbody = document.getElementById('attTableBody');
@@ -406,7 +442,8 @@ if ($tab === 'daily') {
             if(ea) ea.textContent = d.absent;
             if(eo) eo.textContent = fix1(d.otHours);
             if(ec) ec.textContent = 'of ' + d.empCount + ' employees';
-            renderRows(d.rows);
+            lastAttRows = d.rows || [];
+            renderRows(filteredAttRows());
           }, function(){});
       }
 
@@ -618,17 +655,20 @@ if ($tab === 'daily') {
 <?php
 } else {
     $list = db_scoped('advances');
-    usort($list, fn($a, $b) => strcmp($b['date'] ?? '', $a['date'] ?? '')); ?>
+    usort($list, fn($a, $b) => strcmp($b['date'] ?? '', $a['date'] ?? ''));
+    $pg = paginate($list, 20); ?>
     <div class="card-pp card-flush"><table class="pp-table">
       <thead><tr><th>Employee</th><th>Date</th><th>Amount</th><th>Reason</th><th>Repaid</th><th>Balance</th><th>Status</th><th></th></tr></thead>
-      <tbody><?php foreach ($list as $a):
+      <tbody><?php foreach ($pg['rows'] as $a):
         $e = hrms_emp_any($a['empId'] ?? null);
         $st = $a['status'] ?? 'pending';
         $balance = ($a['amount'] ?? 0) - ($a['repaidAmount'] ?? 0); ?><tr><td><?= h($e ? $e['name'] : '-') ?></td><td><?= h(fmt_date($a['date'] ?? '')) ?></td><td class="mono"><?= h(inr($a['amount'] ?? 0)) ?></td><td><?= h(($a['reason'] ?? '') ?: '-') ?></td>
           <td class="mono"><?= h(inr($a['repaidAmount'] ?? 0)) ?></td><td class="mono" style="font-weight:700"><?= h(inr($balance)) ?></td>
           <td><span class="badge-pp <?= $st === 'repaid' ? 'badge-green' : ($st === 'partial' ? 'badge-amber' : 'badge-red') ?>"><?= h(strtoupper($st)) ?></span></td>
-          <td><?php if ($st !== 'repaid'): ?><a class="icon-btn" href="<?= h(url('repayadvanceform', ['repayAdvanceId' => $a['id']])) ?>" title="Record Repayment"><i class="fa-solid fa-hand-holding-dollar"></i></a><?php endif; ?></td></tr><?php endforeach; if (!$list): ?><tr><td colspan="8"><?= empty_state('No salary advances recorded') ?></td></tr><?php endif; ?></tbody>
-    </table></div>
+          <td><?php if ($st !== 'repaid'): ?><a class="icon-btn" href="<?= h(url('repayadvanceform', ['repayAdvanceId' => $a['id']])) ?>" title="Record Repayment"><i class="fa-solid fa-hand-holding-dollar"></i></a><?php endif; ?></td></tr><?php endforeach; if (!$pg['rows']): ?><tr><td colspan="8"><?= empty_state('No salary advances recorded') ?></td></tr><?php endif; ?></tbody>
+    </table>
+    <?= $list ? pager_html($pg) : '' ?>
+    </div>
 <?php
 }
 layout_end();

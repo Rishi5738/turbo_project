@@ -11,14 +11,14 @@
   // 'success' is for safe/positive actions (e.g. Store Inventory): green check icon, green check button.
   function open(title, message, label, variant) {
     if (variant === 'success') {
-      titleEl.innerHTML = '<i class="fa-solid fa-circle-check me-2" style="color:#16a34a"></i>' + title;
+      titleEl.innerHTML = '<i class="fa-solid fa-circle-check me-2" style="color:var(--pp-green)"></i>' + title;
       okBtn.className = 'btn';
-      okBtn.style.cssText = 'background:#16a34a;border-color:#16a34a;color:#fff';
+      okBtn.style.cssText = 'background:var(--pp-green);border-color:var(--pp-green);color:#fff';
       okBtn.innerHTML = '<i class="fa-solid fa-check me-1"></i>' + label;
     } else {
-      titleEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation text-danger me-2"></i>' + title;
+      titleEl.innerHTML = '<i class="fa-solid fa-triangle-exclamation me-2" style="color:var(--pp-red)"></i>' + title;
       okBtn.className = 'btn btn-danger';
-      okBtn.style.cssText = 'background:#dc2626;border-color:#dc2626;color:#fff';
+      okBtn.style.cssText = 'background:var(--pp-red);border-color:var(--pp-red);color:#fff';
       okBtn.innerHTML = '<i class="fa-solid fa-trash me-1"></i>' + label;
     }
     msgEl.textContent = message;

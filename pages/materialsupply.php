@@ -38,18 +38,8 @@ function ms_party_id(array $m): string {
     return ($m['source'] ?? '') === 'Customer' ? (string)($m['partyId'] ?? '') : '';
 }
 
-if (is_post() && post('action') === 'delete_confirmed') {
-    csrf_verify();
-    $m = db_find('materialSupplies', post('id'));
-    if (!$m) {
-        flash_error('Material supply entry not found.');
-    } else {
-        ms_delete_linked_records($m['id']);
-        db_delete('materialSupplies', $m['id']);
-        flash_success('Material supply entry deleted');
-    }
-    redirect(url('materialsupply'));
-}
+// Delete is handled client-side via DELETE api/materialsupply.php (which also calls
+// ms_delete_linked_records() just like this page's old handler did).
 if (is_post() && post('action') === 'ms_receive_goods') {
     csrf_verify();
     $m = db_find('materialSupplies', post('id'));
@@ -59,7 +49,9 @@ if (is_post() && post('action') === 'ms_receive_goods') {
         $quantities = is_array($_POST['recvQty'] ?? null) ? array_map('floatval', $_POST['recvQty']) : [];
         try {
             $res = ms_receive_goods($m['id'], $quantities, (string)post('date'), (string)post('invoiceNo'), (string)post('remarks'), (string)post('receivedBy'));
-            flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . ' Kg.');
+            $msUnits = array_unique(array_map(fn($l) => (string)($l['unit'] ?? 'Kg'), ms_line_items($m)));
+            $msUnit = count($msUnits) === 1 ? $msUnits[0] : 'Kg';
+            flash_success('Goods received successfully! Received Quantity: ' . purchasing_num($res['receivedQty']) . ' ' . $msUnit . '.');
         } catch (Throwable $ex) {
             flash_error($ex->getMessage());
         }
@@ -102,7 +94,7 @@ if (get('export') === 'csv') {
     ], $rows);
 }
 if (get('export') === 'print') {
-    $msBadgeTextCls = ['received' => '#16a34a', 'partial' => '#d97706', 'pending' => '#6b7280'];
+    $msBadgeTextCls = ['completed' => '#16a34a', 'received' => '#2563eb', 'partial' => '#d97706', 'pending' => '#6b7280'];
     $rows = [];
     foreach ($all as $i => $m) {
         $items = [];
@@ -131,28 +123,9 @@ if (get('export') === 'print') {
 
 layout_start('materialsupply');
 
-// ---- Search + Status + Customer + Date filter ----
-$q = trim((string)get('q', ''));
-$statusFilter = (string)get('status', '');
-$customerFilter = (string)get('customer', '');
-$dateFrom = (string)get('supplyFrom', '');
-$dateTo = (string)get('supplyTo', '');
 $msCustomerNamesFilter = [];
 foreach (db_scoped('customers') as $c) $msCustomerNamesFilter[$c['id']] = $c['name'] ?? '';
 asort($msCustomerNamesFilter, SORT_NATURAL | SORT_FLAG_CASE);
-$filtered = array_values(array_filter($all, function ($m) use ($q, $statusFilter, $customerFilter, $dateFrom, $dateTo) {
-    if ($statusFilter !== '' && ms_entry_status($m) !== $statusFilter) return false;
-    if ($customerFilter !== '' && ms_party_id($m) !== $customerFilter) return false;
-    $md = (string)($m['date'] ?? '');
-    if ($dateFrom !== '' && ($md === '' || $md < $dateFrom)) return false;
-    if ($dateTo !== '' && ($md === '' || $md > $dateTo)) return false;
-    if ($q === '') return true;
-    $needle = mb_strtolower($q);
-    $hay = mb_strtolower(ms_party_name($m) . ' ' . ($m['material'] ?? ''));
-    return str_contains($hay, $needle);
-}));
-
-$p = paginate($filtered, 10);
 ?>
     <div class="page-head">
       <div><h3>Material Supply</h3><div class="desc"><?= h($co['name']) ?> &middot; Material Supply &rarr; Product &rarr; Finished Goods, incl. raw material supplied by customers for job-work</div></div>
@@ -162,73 +135,40 @@ $p = paginate($filtered, 10);
       </div>
     </div>
 
-    <?= filter_bar_html('Search by party or material…', [
-        ['param' => 'status', 'label' => 'Status', 'options' => ['' => 'All Status', 'pending' => 'Pending', 'partial' => 'Partial', 'received' => 'Received']],
-        ['param' => 'customer', 'label' => 'Customer', 'options' => ['' => 'All Customers'] + $msCustomerNamesFilter],
-    ], 'q', [], [
-        ['param' => 'supply', 'label' => 'Supply Date'],
-    ]) ?>
+    <div class="card-pp list-filter-card"><div class="list-filter-row">
+      <div class="list-filter-field" style="flex:1;min-width:220px"><label>Search</label>
+        <div class="list-search-wrap"><i class="fa-solid fa-magnifying-glass"></i>
+        <input type="text" id="msSearch" class="list-search-box" placeholder="Search by party or material…" autocomplete="off"></div>
+      </div>
+      <div class="list-filter-field" style="min-width:160px"><label>Status</label>
+        <select class="form-select form-select-sm" id="msStatusFilter">
+          <option value="">All Status</option>
+          <option value="partial">Partial</option>
+          <option value="received">Received</option>
+          <option value="completed">Completed</option>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:180px"><label>Customer</label>
+        <select class="form-select form-select-sm" id="msCustomerFilter">
+          <option value="">All Customers</option>
+          <?php foreach ($msCustomerNamesFilter as $cid => $cname): ?><option value="<?= h($cid) ?>"><?= h($cname) ?></option><?php endforeach; ?>
+        </select>
+      </div>
+      <div class="list-filter-field" style="min-width:140px"><label>Supply Date From</label><input type="date" class="form-control form-control-sm" id="msDateFrom"></div>
+      <div class="list-filter-field" style="min-width:140px"><label>Supply Date To</label><input type="date" class="form-control form-control-sm" id="msDateTo"></div>
+    </div></div>
 
     <div class="card-pp card-flush">
       <table class="pp-table">
         <thead><tr><th style="width:4%">S.No</th><th>MS No.</th><th>SO No.</th><th>Customer</th><th>Date</th><th>Item</th><th>Qty (Ordered / Received)</th><th>Status</th><th style="text-align:right">Actions</th></tr></thead>
-        <tbody id="msTbody">
-        <?php
-        foreach ($p['rows'] as $i => $m):
-            $detail = url('materialsupplydetail', ['id' => $m['id'], 'detailBackView' => 'materialsupply']);
-            $isCustomerSourced = ($m['source'] ?? '') === 'Customer';
-            // Per-line Receive/Return data, mirroring the Purchase Order GRN flow's own per-item
-            // approach, so a multi-material entry's items are never blended into one combined figure.
-            // Shared with the detail page via ms_line_data() so the figures never drift between the two.
-            $msLineData = ms_line_data($m);
-            $msStatus = ms_entry_status($m);
-            // Only the first 2 materials render up front; the rest are only ever added to the DOM (by
-            // JS, on "+N more") rather than rendered hidden - a rowspan'd cell over a display:none row
-            // renders inconsistently across browsers and breaks the table's layout for every row after
-            // it (same fix as the Purchase Orders list).
-            $msRowCount = max(1, count($msLineData));
-            $msVisibleRowCount = min($msRowCount, 2);
-            $msExtraLines = array_slice($msLineData, 2);
-            $msExtraRowsJson = array_map(fn($x) => ['item' => $x['item'], 'unit' => $x['unit'], 'qty' => $x['qty'], 'received' => $x['received']], $msExtraLines);
-        ?>
-          <?php for ($li = 0; $li < $msVisibleRowCount; $li++): $ld = $msLineData[$li] ?? null; ?>
-          <tr data-href="<?= h($detail) ?>" data-ms-group="<?= h($m['id']) ?>" class="<?= $li === 0 ? 'po-group-start' : 'po-group-cont' ?>">
-            <?php if ($li === 0): ?>
-            <td class="mono" style="color:var(--pp-stone-600);font-weight:600" rowspan="<?= $msVisibleRowCount ?>"><?= $p['start'] + $i + 1 ?></td>
-            <td class="mono" rowspan="<?= $msVisibleRowCount ?>"><a href="<?= h($detail) ?>" style="color:inherit;text-decoration:none;font-weight:600"><?= h($m['id'] ?? '') ?></a></td>
-            <td class="mono" rowspan="<?= $msVisibleRowCount ?>"><?= h($m['soId'] ?? '') ?: '-' ?></td>
-            <td rowspan="<?= $msVisibleRowCount ?>"><?= h(ms_party_name($m)) ?></td>
-            <td rowspan="<?= $msVisibleRowCount ?>"><?= h(fmt_date($m['date'] ?? '')) ?></td>
-            <?php endif; ?>
-            <td><?= $ld ? h($ld['item']) : '-' ?><?php if ($li === $msVisibleRowCount - 1 && $msExtraRowsJson): ?> <button type="button" class="badge-pp badge-stone ms-more-toggle" data-ms-group="<?= h($m['id']) ?>" data-lines="<?= h(json_encode($msExtraRowsJson)) ?>">+<?= count($msExtraRowsJson) ?> more</button><?php endif; ?></td>
-            <td class="mono"><?php if ($ld): ?><span class="qty-ordered-recv"><span class="qor-ordered"><?= h(purchasing_num($ld['qty'])) ?> <?= h($ld['unit']) ?></span><span class="qor-sep">/</span><span class="qor-recv" style="color:<?= $ld['received'] > 0 ? 'var(--pp-green-dark,#15803d)' : 'inherit' ?>;font-weight:600">Recv: <?= h(purchasing_num($ld['received'])) ?> <?= h($ld['unit']) ?></span></span><?php else: ?>-<?php endif; ?></td>
-            <?php if ($li === 0): ?>
-            <td rowspan="<?= $msVisibleRowCount ?>"><span class="badge-pp <?= h(ms_badge($msStatus)) ?>"><?= h(strtoupper($msStatus)) ?></span></td>
-            <td style="white-space:nowrap;text-align:right" rowspan="<?= $msVisibleRowCount ?>">
-              <?= action_menu([
-                  ['label' => 'View', 'icon' => 'fa-eye', 'href' => $detail],
-                  ['label' => 'Edit', 'icon' => 'fa-pen', 'href' => url('materialsupplyform', ['id' => $m['id']])],
-                  ['label' => 'Receipt', 'icon' => 'fa-receipt', 'href' => url('materialsupplydetail', ['id' => $m['id'], 'export' => 'receipt']), 'target' => '_blank'],
-                  $isCustomerSourced && $msStatus !== 'received' ? ['label' => 'Receive Goods', 'icon' => 'fa-truck-ramp-box', 'href' => '#', 'class' => 'ms-receive', 'data' => ['id' => $m['id'], 'party' => ms_party_name($m), 'lines' => json_encode($msLineData)]] : null,
-                  ['label' => 'Delete', 'icon' => 'fa-trash', 'post' => url('materialsupply'), 'fields' => ['action' => 'delete_confirmed', 'id' => $m['id']], 'confirm' => 'Delete "' . ($m['material'] ?? '') . '"? This cannot be undone.', 'confirmTitle' => 'Delete Material Supply Entry?', 'confirmLabel' => 'Delete', 'danger' => true],
-              ]) ?>
-            </td>
-            <?php endif; ?>
-          </tr>
-          <?php endfor; ?>
-        <?php endforeach; ?>
-        <?php if (!$p['rows']): ?>
-          <?php $msHasFilter = $q !== '' || $statusFilter !== '' || $customerFilter !== '' || $dateFrom !== '' || $dateTo !== ''; ?>
-          <tr><td colspan="9"><?= empty_state($msHasFilter ? 'No entries match your search' : 'No material supply entries yet', $msHasFilter ? 'fa-inbox' : 'fa-check-circle') ?></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="msTbody"><tr><td colspan="9"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
       </table>
-      <?= $filtered ? pager_html($p) : '' ?>
+      <div id="msPager"></div>
     </div>
 
     <!-- Receive Goods Modal -->
     <div id="msReceiveModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:9999;align-items:center;justify-content:center;backdrop-filter:blur(2px);">
-      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:#fff;">
+      <div class="card-pp" style="max-width:500px;width:95%;margin:auto;max-height:90vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.22);border-radius:10px;padding:22px;background:var(--pp-card);">
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h5 style="margin:0;font-weight:700;display:flex;align-items:center;gap:8px;">
             <i class="fa-solid fa-truck-ramp-box" style="color:var(--pp-blue)"></i> Receive Goods
@@ -277,13 +217,138 @@ $p = paginate($filtered, 10);
 
 <script>
 (function () {
+  var BASE = window.APP_BASE_URL || '';
+  var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('msTbody');
+  var pager = ppClientPaginate(document.getElementById('msPager'), function (pageItems, start) { render(pageItems, start); }, { perPage: 10 });
+  var allMS = [];
+  var searchInput = document.getElementById('msSearch');
+  var statusFilter = document.getElementById('msStatusFilter');
+  var customerFilter = document.getElementById('msCustomerFilter');
+  var dateFrom = document.getElementById('msDateFrom');
+  var dateTo = document.getElementById('msDateTo');
 
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+  function pnum(n) { n = Math.round((Number(n) || 0) * 1000) / 1000; return String(n); }
+  function fmtDate(d) {
+    if (!d) return '-';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '-';
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+
+  function buildRow(m, idx, start) {
+    var detail = BASE + '/pages/materialsupplydetail.php?id=' + encodeURIComponent(m.id) + '&detailBackView=materialsupply';
+    var isCustomerSourced = (m.source || '') === 'Customer';
+    var lineData = m.lineData || [];
+    var status = m.status || 'pending';
+    var rowCount = Math.max(1, lineData.length);
+    var visibleRowCount = Math.min(rowCount, 2);
+    var extraLines = lineData.slice(2).map(function (x) { return { item: x.item, unit: x.unit, qty: pnum(x.qty), received: pnum(x.received) }; });
+    var html = '';
+    for (var li = 0; li < visibleRowCount; li++) {
+      var ld = lineData[li] || null;
+      html += '<tr data-href="' + escapeHtml(detail) + '" data-ms-group="' + escapeHtml(m.id) + '" class="' + (li === 0 ? 'po-group-start' : 'po-group-cont') + '">';
+      if (li === 0) {
+        html += '<td class="mono" style="color:var(--pp-stone-600);font-weight:600" rowspan="' + visibleRowCount + '">' + (start + idx + 1) + '</td>';
+        html += '<td class="mono" rowspan="' + visibleRowCount + '"><a href="' + escapeHtml(detail) + '" style="color:inherit;text-decoration:none;font-weight:600">' + escapeHtml(m.id || '') + '</a></td>';
+        html += '<td class="mono" rowspan="' + visibleRowCount + '">' + escapeHtml(m.soId || '-') + '</td>';
+        html += '<td rowspan="' + visibleRowCount + '">' + escapeHtml(m.partyName || '-') + '</td>';
+        html += '<td rowspan="' + visibleRowCount + '">' + escapeHtml(fmtDate(m.date)) + '</td>';
+      }
+      var moreBtn = '';
+      if (li === visibleRowCount - 1 && extraLines.length) {
+        moreBtn = ' <button type="button" class="badge-pp badge-stone ms-more-toggle" data-ms-group="' + escapeHtml(m.id) + '" data-lines=\'' + escapeHtml(JSON.stringify(extraLines)) + '\'>+' + extraLines.length + ' more</button>';
+      }
+      html += '<td>' + (ld ? escapeHtml(ld.item) : '-') + moreBtn + '</td>';
+      if (ld) {
+        var recvColor = (Number(ld.received) || 0) > 0 ? 'var(--pp-green-dark,#15803d)' : 'inherit';
+        html += '<td class="mono"><span class="qty-ordered-recv"><span class="qor-ordered">' + escapeHtml(pnum(ld.qty)) + ' ' + escapeHtml(ld.unit) + '</span><span class="qor-sep">/</span><span class="qor-recv" style="color:' + recvColor + ';font-weight:600">Recv: ' + escapeHtml(pnum(ld.received)) + ' ' + escapeHtml(ld.unit) + '</span></span></td>';
+      } else {
+        html += '<td class="mono">-</td>';
+      }
+      if (li === 0) {
+        html += '<td rowspan="' + visibleRowCount + '"><span class="badge-pp ' + escapeHtml(m.badge || 'badge-stone') + '">' + escapeHtml(status.toUpperCase()) + '</span></td>';
+        var items = '';
+        items += '<li><a class="dropdown-item" href="' + escapeHtml(detail) + '"><i class="fa-solid fa-eye"></i>View</a></li>';
+        items += '<li><a class="dropdown-item" href="' + escapeHtml(BASE + '/pages/materialsupplyform.php?id=' + encodeURIComponent(m.id)) + '"><i class="fa-solid fa-pen"></i>Edit</a></li>';
+        items += '<li><a class="dropdown-item" href="' + escapeHtml(BASE + '/pages/materialsupplydetail.php?id=' + encodeURIComponent(m.id) + '&export=receipt') + '" target="_blank"><i class="fa-solid fa-receipt"></i>Receipt</a></li>';
+        if (isCustomerSourced && status !== 'received' && status !== 'completed') {
+          items += '<li><button type="button" class="dropdown-item ms-receive" data-id="' + escapeHtml(m.id) + '" data-party="' + escapeHtml(m.partyName || '') + '" data-lines=\'' + escapeHtml(JSON.stringify(lineData)) + '\'><i class="fa-solid fa-truck-ramp-box"></i>Receive Goods</button></li>';
+        }
+        items += '<li><button type="button" class="dropdown-item text-danger ms-delete" data-id="' + escapeHtml(m.id) + '" data-material="' + escapeHtml(m.material || '') + '"><i class="fa-solid fa-trash"></i>Delete</button></li>';
+        html += '<td style="white-space:nowrap;text-align:right" rowspan="' + visibleRowCount + '"><details class="action-menu"><summary class="icon-btn" title="Actions"><i class="fa-solid fa-ellipsis-vertical"></i></summary><ul class="dropdown-menu dropdown-menu-end">' + items + '</ul></details></td>';
+      }
+      html += '</tr>';
+    }
+    return html;
+  }
+
+  function render(list, start) {
+    if (!list.length) {
+      var msg = allMS.length ? 'No entries match your search' : 'No material supply entries yet';
+      tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state">' + msg + '</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (m, idx) { return buildRow(m, idx, start); }).join('');
+  }
+
+  function applyFilters() {
+    var q = (searchInput.value || '').trim().toLowerCase();
+    var status = statusFilter.value;
+    var customer = customerFilter.value;
+    var from = dateFrom.value;
+    var to = dateTo.value;
+    var filtered = allMS.filter(function (m) {
+      if (status && (m.status || '') !== status) return false;
+      if (customer && (m.partyIdResolved || '') !== customer) return false;
+      var md = m.date || '';
+      if (from && (!md || md < from)) return false;
+      if (to && (!md || md > to)) return false;
+      if (q) {
+        var hay = ((m.partyName || '') + ' ' + (m.material || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+    pager.setData(filtered);
+  }
+
+  function load() {
+    fetch(BASE + '/api/materialsupply.php', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { allMS = data.materialSupplies || []; applyFilters(); })
+      .catch(function () { tbody.innerHTML = '<tr><td colspan="9"><div class="empty-state">Could not load material supply entries.</div></td></tr>'; });
+  }
+
+  [searchInput, statusFilter, customerFilter, dateFrom, dateTo].forEach(function (el) {
+    el.addEventListener('input', applyFilters);
+    el.addEventListener('change', applyFilters);
+  });
+
+  tbody.addEventListener('click', function (e) {
+    var delBtn = e.target.closest('.ms-delete');
+    if (!delBtn) return;
+    var id = delBtn.dataset.id;
+    var msg = 'Delete "' + (delBtn.dataset.material || id) + '"? This cannot be undone.';
+    var confirmed = window.ppConfirm ? window.ppConfirm(msg, { title: 'Delete Material Supply Entry?', label: 'Delete' }) : Promise.resolve(confirm(msg));
+    confirmed.then(function (ok) {
+      if (!ok) return;
+      fetch(BASE + '/api/materialsupply.php?id=' + encodeURIComponent(id), {
+        method: 'DELETE', credentials: 'same-origin', headers: { 'X-CSRF-Token': csrf }
+      })
+        .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+        .then(function (res) { if (res.ok) load(); else alert(res.data.error || 'Could not delete entry.'); })
+        .catch(function () { alert('Could not delete entry.'); });
+    });
+  });
+
+  load();
 
   // "+N more" toggle: same fix as the Purchase Orders list - extra material lines are only ever
   // inserted into / removed from the DOM here (with the entry's rowspan'd cells adjusted to match),

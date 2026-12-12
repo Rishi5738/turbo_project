@@ -13,14 +13,13 @@ $allSos = db_scoped('saleOrders');
 $usedSources = production_used_job_sources();
 
 // One dropdown option per Sale Order: picking it creates every job card the order still needs in one
-// step (production_create_jobcards_for_so_order()) - a job card for each of its own "company"-type
-// lines, and, for any line already supplied via a Customer-sourced Material Supply entry, one job card
-// per that entry's own material line instead (tagged with the entry's id, e.g. "(MS-xxxx)").
+// step (production_create_jobcards_for_so_order()) - exactly one job card per not-yet-used
+// "company"-type line item, never one per customer-supplied raw-material line (that material is
+// tracked through Material Supply/GRN instead, not its own job card).
 $soOptions = [];
 foreach ($allSos as $s) {
     if (!production_so_has_unused_jobcard_lines($s, $usedSources)) continue;
-    $msIds = array_values(array_unique(array_map(fn($m) => $m['id'], production_ms_by_so_line($s['id']))));
-    $soOptions[] = ['so' => $s, 'msIds' => $msIds];
+    $soOptions[] = ['so' => $s];
 }
 
 if (is_post()) {
@@ -54,11 +53,11 @@ layout_start('jobcards');
           <label class="form-label">SALE ORDER *</label>
           <select class="form-select" name="jcSO" data-highlight="&middot;" data-searchable="1" data-search-placeholder="Type to search sale order…">
             <?php foreach ($soOptions as $o): ?>
-              <option value="<?= h($o['so']['id']) ?>"<?= $sel === $o['so']['id'] ? ' selected' : '' ?>><?= h($o['so']['id']) ?> &middot; <?= h(production_customer_name($o['so']) ?: '-') ?><?= $o['msIds'] ? ' (' . h(implode(', ', $o['msIds'])) . ')' : '' ?></option>
+              <option value="<?= h($o['so']['id']) ?>"<?= $sel === $o['so']['id'] ? ' selected' : '' ?>><?= h($o['so']['id']) ?> &middot; <?= h(production_customer_name($o['so']) ?: '-') ?></option>
             <?php endforeach; ?>
             <?php if (!$soOptions): ?><option value=""><?= $allSos ? 'All sale orders already have job cards for every line' : 'Create a sale order first' ?></option><?php endif; ?>
           </select>
-          <div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:6px">Creates a job card for every line of this order that doesn't have one yet - all at once.</div>
+          <div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:6px">Creates a job card for every item line of this order that doesn't have one yet - all at once.</div>
         </div>
       </div>
       <div class="d-flex gap-2 mt-4">

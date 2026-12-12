@@ -15,6 +15,7 @@ require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/modules/billing.php';
 require_once __DIR__ . '/../includes/modules/accounts.php';
 require_once __DIR__ . '/../includes/modules/production.php';
+require_once __DIR__ . '/../includes/modules/sales.php';
 
 header('Content-Type: application/json');
 if (!is_logged_in()) json_error('Not logged in.', 401);
@@ -71,18 +72,15 @@ if ($method === 'POST') {
 
     $billNo = trim((string)($in['billNo'] ?? ''));
     $error = null;
+    $remainingLines = []; // origIndex => line, only set once $so is known
     if (!$so) $error = 'Please select a sale order';
     elseif ($billNo === '') $error = 'Bill No. is required';
     elseif (mb_strlen($billNo) > 40) $error = 'Bill No. must be 40 characters or fewer';
     else {
         foreach (db_all('invoices') as $i) if (($i['billNo'] ?? null) === $billNo) $error = 'Bill No. "' . $billNo . '" is already in use';
         if (!$error) {
-            foreach (db_scoped('invoices') as $i) {
-                if (($i['soId'] ?? '') === $so['id']) {
-                    $error = 'An invoice has already been generated for Sale Order ' . $so['id'];
-                    break;
-                }
-            }
+            foreach (sales_so_remaining_lines($so) as $l) $remainingLines[$l['origIndex']] = $l;
+            if (!$remainingLines) $error = 'Every line item on Sale Order ' . $so['id'] . ' has already been invoiced.';
         }
     }
 
@@ -90,8 +88,12 @@ if ($method === 'POST') {
     $date = trim((string)($in['date'] ?? ''));
 
     // Each line now carries its own GST % (same model as Sale Orders), rather than one flat rate for
-    // the whole invoice - cgstAmt/sgstAmt below are the sum of every line's own half-split.
+    // the whole invoice - cgstAmt/sgstAmt below are the sum of every line's own half-split. Each line
+    // also carries origIndex, the position of this line within sales_billable_lines($so) - it's how a
+    // Sale Order can be invoiced across more than one invoice over time: a line already billed by an
+    // earlier invoice (tracked via sales_so_invoiced_line_indexes()) is rejected here.
     $lines = [];
+    $usedIndexes = [];
     $cgstAmt = 0.0;
     $sgstAmt = 0.0;
     if (!$error) {
@@ -101,10 +103,12 @@ if ($method === 'POST') {
             $item = trim((string)($l['item'] ?? ''));
             $hsn = trim((string)($l['hsn'] ?? ''));
             $drawingNo = trim((string)($l['drawingNo'] ?? ''));
+            $clientPO = trim((string)($l['clientPO'] ?? ''));
             $unit = trim((string)($l['unit'] ?? ''));
             $qtyRaw = trim((string)($l['qty'] ?? ''));
             $rateRaw = trim((string)($l['rate'] ?? ''));
             $gstRaw = trim((string)($l['gstPct'] ?? ''));
+            $origIndexRaw = $l['origIndex'] ?? null;
             if ($item === '' && $qtyRaw === '' && $rateRaw === '') continue;
             $qty = is_numeric($qtyRaw) ? (float)$qtyRaw : 0.0;
             $rate = is_numeric($rateRaw) ? (float)$rateRaw : 0.0;
@@ -114,16 +118,20 @@ if ($method === 'POST') {
             if (!is_numeric($rateRaw) || $rate < 0) { $error = "Line $n: rate cannot be negative"; break; }
             if ($qty > 10000000 || $rate > 10000000 || $qty * $rate > 99999999999) { $error = "Line $n: quantity / rate is too large"; break; }
             if ($lineGstPct < 0 || $lineGstPct > 100) { $error = "Line $n: GST % must be between 0 and 100"; break; }
+            if (!is_numeric($origIndexRaw) || !isset($remainingLines[(int)$origIndexRaw])) { $error = "Line $n ($item) has already been invoiced or is not part of this Sale Order."; break; }
+            $origIndex = (int)$origIndexRaw;
+            if (isset($usedIndexes[$origIndex])) { $error = "Line $n ($item) was selected more than once."; break; }
+            $usedIndexes[$origIndex] = true;
             $lineTotal = $qty * $rate;
             $halfGst = $lineGstPct / 2;
             $cgstAmt += $lineTotal * $halfGst / 100;
             $sgstAmt += $lineTotal * $halfGst / 100;
             $lines[] = [
-                'item' => $item, 'hsn' => $hsn, 'drawingNo' => $drawingNo, 'qty' => $qty, 'unit' => $unit,
-                'rate' => $rate, 'gstPct' => $lineGstPct, 'amount' => billing_money($lineTotal),
+                'item' => $item, 'hsn' => $hsn, 'drawingNo' => $drawingNo, 'clientPO' => $clientPO, 'qty' => $qty, 'unit' => $unit,
+                'rate' => $rate, 'gstPct' => $lineGstPct, 'amount' => billing_money($lineTotal), 'origIndex' => $origIndex,
             ];
         }
-        if (!$error && !$lines) $error = 'Please add at least one line item';
+        if (!$error && !$lines) $error = 'Please select at least one line item to invoice';
         if (!$error && $date !== '' && !billing_valid_date($date)) $error = 'Invalid bill date';
     }
     if ($error !== null) json_error($error, 400);
@@ -135,7 +143,17 @@ if ($method === 'POST') {
     $sgstPct = $itemAmount > 0 ? round($sgstAmt / $itemAmount * 100, 4) : 0.0;
     $aggQty = array_sum(array_column($lines, 'qty'));
     $itemNames = implode(', ', array_column($lines, 'item'));
-    $materialAmount = production_so_material_cost($so['id']);
+    $soLineIndexes = array_column($lines, 'origIndex');
+    // The Sale Order's full material cost is a single lump sum (tied to the whole order's linked
+    // Material Supply, not any one line), so it can't be meaningfully split per line. Instead it's
+    // deducted in full on whichever invoice turns out to be the LAST one needed to bill every
+    // remaining line - every earlier partial invoice for this SO carries materialAmount 0 - so the
+    // total deducted across all of a Sale Order's invoices always equals the full cost exactly once,
+    // never double-counted and never missed.
+    $isFinalInvoice = count($remainingLines) === count($lines);
+    $materialAmount = $isFinalInvoice
+        ? max(0, billing_money(production_so_material_cost($so['id']) - sum_by(db_where('invoices', 'soId', $so['id']), 'materialAmount')))
+        : 0.0;
     // Advance Received is carried over from the Sale Order purely as reference info (shown on the
     // invoice as "what's already been collected") - it deliberately never reduces payableAmount or any
     // ledger entry below, since advances aren't posted anywhere in this app's accounting (no "Advance
@@ -149,13 +167,13 @@ if ($method === 'POST') {
     // invoice total to arrive at what the customer actually needs to pay.
     $payableAmount = max(0, billing_money($total - $materialAmount));
     $invId = db_tx(function () use (
-        $co, $so, $billNo, $date, $lines, $aggQty, $itemNames, $itemAmount, $materialAmount, $amount, $gst,
+        $co, $so, $billNo, $date, $lines, $soLineIndexes, $aggQty, $itemNames, $itemAmount, $materialAmount, $amount, $gst,
         $total, $payableAmount, $cgstAmt, $sgstAmt, $cgstPct, $sgstPct, $advanceAmount
     ) {
         $id = 'INV-' . $co['code'] . '-' . counter_next('inv');
         db_save('invoices', [
             'id' => $id, 'billNo' => $billNo, 'companyId' => $co['id'], 'soId' => $so['id'], 'customerId' => $so['customerId'] ?? '',
-            'date' => $date ?: today(), 'lineItems' => $lines, 'item' => $itemNames, 'qty' => $aggQty,
+            'date' => $date ?: today(), 'lineItems' => $lines, 'soLineIndexes' => $soLineIndexes, 'item' => $itemNames, 'qty' => $aggQty,
             'rate' => count($lines) === 1 ? $lines[0]['rate'] : 0,
             'itemAmount' => $itemAmount, 'materialAmount' => $materialAmount, 'advanceAmount' => $advanceAmount,
             'cgstAmt' => $cgstAmt, 'sgstAmt' => $sgstAmt, 'cgstPct' => $cgstPct, 'sgstPct' => $sgstPct,

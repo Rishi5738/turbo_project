@@ -47,7 +47,6 @@ function production_delete_jobcard(string $id): bool {
  *  to list a single customer order's job cards, and shares the stage/done computation with jobcards.php.
  *  Each item: ['j'=>array, 'stageName'=>string, 'isDone'=>bool]. */
 function production_jobcards_for_order(?array $so, ?array $ms): array {
-    $stageNames = stages();
     $out = [];
     foreach (db_scoped('jobCards') as $j) {
         $match = false;
@@ -58,10 +57,8 @@ function production_jobcards_for_order(?array $so, ?array $ms): array {
             if ($jms && ($jms['soId'] ?? '') === $so['id']) $match = true;
         }
         if (!$match) continue;
-        $stageIdx = (int)($j['currentStage'] ?? 0);
-        $stageName = $stageNames[$stageIdx] ?? '';
-        $isDone = ($j['stages'][$stageName]['status'] ?? '') === 'done';
-        $out[] = ['j' => $j, 'stageName' => $stageName, 'isDone' => $isDone];
+        $stageName = production_jc_display_stage_name($j);
+        $out[] = ['j' => $j, 'stageName' => $stageName, 'isDone' => production_jc_is_done($j)];
     }
     return $out;
 }
@@ -124,120 +121,43 @@ function production_create_jobcard_for_so_line(array $co, array $so, int $lineIn
     return db_save('jobCards', $row);
 }
 
-/** "<soId>|<lineIndex>" keys of sale order lines, and "<materialSupplyId>|<lineIndex>" keys of
- *  material supply material lines, already linked to an existing job card in the active company -
- *  one Material Supply entry can carry several distinct materials (ms_line_items()), each with its
- *  own job card, so its usage is tracked per line the same way a Sale Order's is. */
+/** "<soId>|<lineIndex>" keys of sale order lines already linked to an existing job card in the active
+ *  company. A job card is only ever created per "company"-type SO line (one finished item in, one job
+ *  card out) - a customer-supplied raw-material line never gets its own job card, it's tracked purely
+ *  through Material Supply/GRN instead. */
 function production_used_job_sources(): array {
     $usedSo = [];
-    $usedMs = [];
     foreach (db_scoped('jobCards') as $j) {
         if (!empty($j['soId'])) $usedSo[(string)$j['soId'] . '|' . (int)($j['soLineIndex'] ?? 0)] = true;
-        if (!empty($j['materialSupplyId'])) $usedMs[(string)$j['materialSupplyId'] . '|' . (int)($j['materialSupplyLineIndex'] ?? 0)] = true;
     }
-    return ['so' => $usedSo, 'ms' => $usedMs];
+    return ['so' => $usedSo];
 }
 
-/** Line indices of a Material Supply entry (ms_line_items()) that don't yet have their own Job Card. */
-function production_ms_unused_lines(array $m, ?array $used = null): array {
-    $u = ($used ?? production_used_job_sources())['ms'];
-    $out = [];
-    foreach (ms_line_items($m) as $li => $line) {
-        if (!isset($u[$m['id'] . '|' . $li])) $out[] = $li;
-    }
-    return $out;
-}
-
-/**
- * Creates one Job Card per not-yet-used material line of a Customer-sourced Material Supply entry -
- * mirrors production_create_jobcard_for_so_line(), but one entry can carry several distinct materials
- * (ms_line_items()); each becomes its own Job Card (its own materialSupplyLineIndex) instead of being
- * blended into a single card with a comma-joined item name and summed qty. Throws RuntimeException if
- * every line already has a job card. Returns the created ids.
- */
-function production_create_jobcards_for_ms_entry(array $co, array $m, string $assignedTo = ''): array {
-    $usedLines = production_ms_unused_lines($m);
-    $ckey = ($co['code'] ?? '') === 'STF' ? 'jcSTF' : 'jc';
-    $ids = [];
-    foreach (ms_line_items($m) as $li => $line) {
-        if (!in_array($li, $usedLines, true)) continue;
-        do {
-            $id = 'JC-' . $co['code'] . '-' . counter_next($ckey);
-        } while (db_find('jobCards', $id));
-        $st = [];
-        foreach (stages() as $i => $s) $st[$s] = ['status' => $i === 0 ? 'in-progress' : 'pending', 'entries' => []];
-        db_save('jobCards', [
-            'id' => $id, 'companyId' => $co['id'], 'currentStage' => 0, 'stageStatus' => 'in-progress', 'createdDate' => today(), 'stages' => $st,
-            'materialSupplyId' => $m['id'], 'materialSupplyLineIndex' => $li, 'item' => $line['material'] ?? '', 'qty' => $line['qty'] ?? 0, 'assignedTo' => $assignedTo,
-        ]);
-        $ids[] = $id;
-    }
-    if (!$ids) throw new RuntimeException('A job card has already been created for every material line of ' . $m['id']);
-    // Legacy single-link field (materialSupplies.jobCardId - read by materialsupplydetail.php and
-    // passed through by materialsupplyform.php's own hidden "msJobCard" field) - keep it pointing at
-    // the first job card created here so that older single-job-card display still shows a live link.
-    if (empty($m['jobCardId'])) {
-        $m['jobCardId'] = $ids[0];
-        db_save('materialSupplies', $m);
-    }
-    return $ids;
-}
-
-/** Customer-sourced Material Supply entries linked to Sale Order $soId, keyed by their own soLineIndex
- *  (production_create_jobcards_for_so_order() and production_so_has_unused_jobcard_lines() share this). */
-function production_ms_by_so_line(string $soId): array {
-    $out = [];
-    foreach (db_scoped('materialSupplies') as $m) {
-        if (($m['source'] ?? '') !== 'Customer' || empty($m['soId']) || $m['soId'] !== $soId) continue;
-        $out[(int)($m['soLineIndex'] ?? 0)] = $m;
-    }
-    return $out;
-}
-
-/** Whether Sale Order $so still has at least one Job Card left to create for it - either a plain
- *  "company"-type line with no job card yet, or a line whose linked Material Supply entry still has an
- *  unused material line. Drives pages/jobcardform.php's Sale Order dropdown without actually creating
- *  anything (production_create_jobcards_for_so_order() does the real work, below). */
+/** Whether Sale Order $so still has at least one "company"-type line with no job card yet. Drives
+ *  pages/jobcardform.php's Sale Order dropdown without actually creating anything
+ *  (production_create_jobcards_for_so_order() does the real work, below). */
 function production_so_has_unused_jobcard_lines(array $so, ?array $usedSources = null): bool {
     $usedSources = $usedSources ?? production_used_job_sources();
-    $msBySoLine = production_ms_by_so_line($so['id']);
     foreach (sales_line_items($so) as $li => $line) {
         if (($line['type'] ?? 'company') !== 'company') continue;
-        if (isset($msBySoLine[$li])) {
-            if (production_ms_unused_lines($msBySoLine[$li], $usedSources)) return true;
-            continue;
-        }
         if (!isset($usedSources['so'][$so['id'] . '|' . $li])) return true;
     }
     return false;
 }
 
 /**
- * Creates every Job Card a Sale Order still needs, in one step: one per not-yet-used "company"-type
- * line sourced directly, and, for any line that already has a Customer-sourced Material Supply entry
- * logged against it, one Job Card per that entry's own still-unused material line
- * (production_create_jobcards_for_ms_entry()) instead of a job card for the bare SO line - so the user
- * never has to pick one line, submit, then come back and repeat for the order's other lines. Throws
- * RuntimeException if the order has nothing left to create a job card for. Returns the created ids.
+ * Creates every Job Card a Sale Order still needs, in one step: exactly one per not-yet-used
+ * "company"-type line (never a separate job card per customer-supplied raw-material line, even when
+ * one's been logged via Material Supply for this same order - that material is tracked through
+ * Material Supply/GRN instead, not its own job card) - so the user never has to pick one line, submit,
+ * then come back and repeat for the order's other lines. Throws RuntimeException if the order has
+ * nothing left to create a job card for. Returns the created ids.
  */
 function production_create_jobcards_for_so_order(array $co, array $so, string $assignedTo = ''): array {
     $usedSources = production_used_job_sources();
-    $msBySoLine = production_ms_by_so_line($so['id']);
     $ids = [];
-    $doneMsIds = [];
     foreach (sales_line_items($so) as $li => $line) {
         if (($line['type'] ?? 'company') !== 'company') continue;
-        if (isset($msBySoLine[$li])) {
-            $m = $msBySoLine[$li];
-            if (isset($doneMsIds[$m['id']])) continue;
-            $doneMsIds[$m['id']] = true;
-            try {
-                $ids = array_merge($ids, production_create_jobcards_for_ms_entry($co, $m, $assignedTo));
-            } catch (RuntimeException $e) {
-                // every material line of this entry already has a job card - nothing to do
-            }
-            continue;
-        }
         if (isset($usedSources['so'][$so['id'] . '|' . $li])) continue;
         $row = production_create_jobcard_for_so_line($co, $so, $li, $line, $assignedTo);
         $ids[] = $row['id'];
@@ -560,6 +480,103 @@ function production_hydrate_record_identity(array $row, bool $saveToDb = false, 
     return $row;
 }
 
+/** Keeps a Final Inspection hourly entry's own REJECTED and REWORK quantities automatically mirrored
+ *  into Scrap Management / Rework History - no separate "Send Rejected Qty to Scrap" / "Log Rework"
+ *  step needed. Links each generated record back to this one FI entry (fiScrapId / fiReworkId, stamped
+ *  onto $entry) so a later edit of the same entry updates that same scrap/rework row in place instead
+ *  of creating a duplicate, and zeroing a quantity back out removes the linked row entirely. Mutates
+ *  $entry in place (adds/clears fiScrapId and fiReworkId). */
+function production_fi_sync_scrap_rework(array $jc, array &$entry): void {
+    $ident = production_jc_identity($jc);
+    $unitWeight = production_jc_unit_weight($jc);
+    $date = (string)($entry['date'] ?? today());
+
+    $qtyRejected = (float)($entry['qtyRejected'] ?? 0);
+    $existingScrapId = (string)($entry['fiScrapId'] ?? '');
+    if ($qtyRejected > 0.0001) {
+        $existingScrap = $existingScrapId !== '' ? db_find('scrapEntries', $existingScrapId) : null;
+        $scrapId = $existingScrap['id'] ?? uid('SC');
+        db_save('scrapEntries', array_merge($ident, [
+            'id' => $scrapId,
+            'companyId' => $jc['companyId'] ?? (current_company()['id'] ?? ''),
+            'jobCardId' => $jc['id'],
+            'fiEntryId' => $entry['id'] ?? '',
+            'stage' => 'Final Inspection',
+            'date' => $date,
+            'type' => 'Rejected Pcs',
+            'qtyPcs' => $qtyRejected,
+            'weightKg' => $unitWeight > 0 ? round($unitWeight * $qtyRejected, 2) : (float)($existingScrap['weightKg'] ?? 0),
+            'disposedStatus' => $existingScrap['disposedStatus'] ?? 'in-store',
+        ]));
+        $entry['fiScrapId'] = $scrapId;
+    } elseif ($existingScrapId !== '') {
+        db_delete('scrapEntries', $existingScrapId);
+        $entry['fiScrapId'] = '';
+    }
+
+    $qtyRework = (float)($entry['qtyRework'] ?? 0);
+    $existingReworkId = (string)($entry['fiReworkId'] ?? '');
+    if ($qtyRework > 0.0001) {
+        $existingRework = $existingReworkId !== '' ? db_find('reworkEntries', $existingReworkId) : null;
+        $reworkRow = array_merge($ident, [
+            'id' => $existingRework['id'] ?? uid('RW'),
+            'companyId' => $jc['companyId'] ?? (current_company()['id'] ?? ''),
+            'jobCardId' => $jc['id'],
+            'fiEntryId' => $entry['id'] ?? '',
+            'stage' => 'Final Inspection',
+            'date' => $date,
+            'qty' => $qtyRework,
+            'reason' => ($entry['remarks'] ?? '') ?: 'Rejected at Final Inspection',
+            'action' => $existingRework['action'] ?? '',
+            'reworkedBy' => ($entry['inspector'] ?? '') ?: ($existingRework['reworkedBy'] ?? ''),
+            'status' => $existingRework['status'] ?? 'in-progress',
+            'addedToProduction' => $existingRework['addedToProduction'] ?? false,
+            'recoveredQty' => $existingRework['recoveredQty'] ?? 0,
+            'scrappedQty' => $existingRework['scrappedQty'] ?? 0,
+            // Partial-completion batches (see completereworkform.php) - never dropped by a later edit
+            // to the Final Inspection entry that originally raised this rework row.
+            'completions' => $existingRework['completions'] ?? [],
+            'completionDate' => $existingRework['completionDate'] ?? '',
+            'completionNotes' => $existingRework['completionNotes'] ?? '',
+        ]);
+        db_save('reworkEntries', $reworkRow);
+        production_sync_rework_scrap($reworkRow);
+        $entry['fiReworkId'] = $reworkRow['id'];
+    } elseif ($existingReworkId !== '') {
+        production_delete_rework($existingReworkId);
+        $entry['fiReworkId'] = '';
+    }
+}
+
+/**
+ * A rework entry can now be completed in multiple partial batches instead of one all-at-once action
+ * (e.g. 20 of 40 pcs now, the other 20 later) - each batch logged in $r['completions']. For a
+ * completed entry that predates this feature (no 'completions' array, just the old flat
+ * recoveredQty/scrappedQty/completionDate/completionNotes fields), synthesizes a single legacy batch
+ * from those so every caller can treat old and new rows identically.
+ * Returns ['completions' => array, 'doneQty' => float, 'remainingQty' => float].
+ */
+function production_rework_progress(array $r): array {
+    $qty = (float)($r['qty'] ?? 0);
+    $completions = $r['completions'] ?? [];
+    // A row predating the completions array (or otherwise carrying a recoveredQty/scrappedQty total with
+    // no matching batch) is synthesized into one legacy batch here so doneQty/remainingQty still account
+    // for it - gated on the totals actually being nonzero, NOT on addedToProduction, since a row can have
+    // real recovered/scrapped pieces already recorded without that flag having been (correctly) set yet;
+    // trusting the flag instead of the totals let remainingQty under-count what was already done and
+    // silently allow logging past the job's own qty (recoveredQty+scrappedQty ending up > qty).
+    if (!$completions && ((float)($r['recoveredQty'] ?? 0) > 0 || (float)($r['scrappedQty'] ?? 0) > 0)) {
+        $completions = [[
+            'id' => 'legacy', 'date' => $r['completionDate'] ?? ($r['date'] ?? today()),
+            'recoveredQty' => (float)($r['recoveredQty'] ?? 0), 'scrappedQty' => (float)($r['scrappedQty'] ?? 0),
+            'notes' => $r['completionNotes'] ?? '', 'fiEntryId' => '',
+        ]];
+    }
+    $doneQty = 0.0;
+    foreach ($completions as $c) $doneQty += (float)($c['recoveredQty'] ?? 0) + (float)($c['scrappedQty'] ?? 0);
+    return ['completions' => $completions, 'doneQty' => round($doneQty, 3), 'remainingQty' => max(0.0, round($qty - $doneQty, 3))];
+}
+
 /** Synchronizes a rework entry with scrapEntries when items are scrapped.
  *  Avoids duplicate records by linking via 'reworkId'. Updates or removes scrap accordingly. */
 function production_sync_rework_scrap(array $reworkRow): ?array {
@@ -835,7 +852,7 @@ function production_jc_source_card(array $jc): string {
             . purchasing_field('Qty', $mono(($jc['qty'] ?? $soLine['qty'] ?? 0) . ' Pcs'))
             . purchasing_field('HSN Code', $mono(($soLine['hsn'] ?? '') ?: '-'))
             . purchasing_field('Drawing No.', $mono(($soLine['drawingNo'] ?? '') ?: '-'))
-            . purchasing_field('Client PO Number', $mono($so['clientPO'] ?? '-'))
+            . purchasing_field('Client PO Number', $mono(($soLine['clientPO'] ?? '') ?: ($so['clientPO'] ?? '-')))
             . purchasing_field('Order Date', $plain(fmt_date($so['orderDate'] ?? '')))
             . purchasing_field('Delivery Due Date', $plain(fmt_date($so['dueDate'] ?? '')))
             . purchasing_field('Payment Terms', $plain(($so['paymentTerms'] ?? '') ?: '-'))
@@ -861,15 +878,113 @@ function production_jc_source_card(array $jc): string {
     return $h . '</div>';
 }
 
-/** Stage progress dots (stageTrackHtml). */
-function production_stage_track(array $jc): string {
+/** This job card's own finished-goods item's current stock in Inventory/Stock (by name match). 0 when
+ *  the item isn't tracked there, or the job card has no item name to match against. */
+function production_jc_item_finished_stock(array $jc): float {
+    $so = !empty($jc['soId']) ? db_find('saleOrders', $jc['soId']) : null;
+    $soLine = [];
+    if ($so) {
+        $soLines = sales_line_items($so);
+        $soLine = $soLines[(int)($jc['soLineIndex'] ?? 0)] ?? $soLines[0] ?? [];
+    }
+    $itemName = trim((string)(($jc['item'] ?? '') ?: ($soLine['item'] ?? '')));
+    if ($itemName === '') return 0.0;
+    foreach (db_scoped('finishedInventory') as $fRow) {
+        if (strcasecmp(trim((string)($fRow['name'] ?? '')), $itemName) === 0) return (float)($fRow['currentStock'] ?? 0);
+    }
+    return 0.0;
+}
+
+/** Small badge shown next to the stage track - this job card's own finished-goods item's live stock in
+ *  Inventory/Stock, linking straight to this SAME job card's own Dispatch tab rather than out to the
+ *  separate Inventory page. Only a real, clickable link once Dispatch is actually reachable for this job
+ *  card (normally unlocked via production_unlocked_tabs(), or early via the stock shortcut,
+ *  production_dispatch_stock_reachable()) - otherwise shown as plain, muted, non-clickable text, since
+ *  clicking it would just bounce back with the "Complete the previous stage first" error the locked
+ *  Dispatch tab itself already shows. Hidden entirely once Dispatch is already marked done for this job
+ *  card - there's nothing left to jump to or draw stock for at that point. Returns '' when the item
+ *  isn't tracked in Inventory, or Dispatch is already complete. */
+function production_jc_finished_stock_badge(array $jc): string {
+    if (($jc['stages']['Dispatch']['status'] ?? '') === 'done') return '';
+    $so = !empty($jc['soId']) ? db_find('saleOrders', $jc['soId']) : null;
+    $jcItemName = trim((string)(($jc['item'] ?? '') ?: ($so ? (sales_line_items($so)[(int)($jc['soLineIndex'] ?? 0)]['item'] ?? '') : '')));
+    if ($jcItemName === '') return '';
+    $tracked = false;
+    foreach (db_scoped('finishedInventory') as $fRow) {
+        if (strcasecmp(trim((string)($fRow['name'] ?? '')), $jcItemName) === 0) { $tracked = true; break; }
+    }
+    if (!$tracked) return '';
+    // Show what's still actually available to dispatch (stock minus what Logged Entries — Dispatch
+    // already claims), not the raw Finished Goods stock figure, so the badge doesn't double-count
+    // quantity that's already been logged against this same job card's Dispatch stage.
+    $remaining = production_dispatch_remaining($jc);
+    $label = 'Finished Goods Stock - Dispatch (' . purchasing_num($remaining) . ' pcs)';
+    $alreadyUnlocked = in_array('Dispatch', production_unlocked_tabs($jc), true) || production_dispatch_stock_reachable($jc);
+    if ($alreadyUnlocked) {
+        // Dispatch is genuinely unlocked already (reached in order, or the stock-skip shortcut was
+        // explicitly confirmed) - a plain link straight there, no "unlock?" popup needed any more.
+        $dispatchTabUrl = url('jobcarddetail', ['id' => $jc['id'], 'tab' => 'Dispatch']);
+        return '<a href="' . h($dispatchTabUrl) . '" title="Go to Dispatch" style="display:inline-block;white-space:nowrap;font-size:12.5px;font-weight:700;color:#1C1917;border:1px solid var(--pp-stone-200);border-radius:8px;padding:8px 14px;text-decoration:none">' . $label . '</a>';
+    }
+    if (!production_dispatch_stock_available($jc)) {
+        return '<span title="Unlocks once Final Inspection is complete, or once stock is available" style="display:inline-block;white-space:nowrap;font-size:12.5px;font-weight:700;color:var(--pp-stone-400);border:1px solid var(--pp-stone-200);border-radius:8px;padding:8px 14px"><i class="fa-solid fa-lock" style="font-size:10px"></i> ' . $label . '</span>';
+    }
+    // Stock already covers the whole order, but the user hasn't deliberately unlocked Dispatch yet -
+    // data-jc-dispatch-confirm marks this link for the delegated "Unlock Dispatch?" popup handler in
+    // pages/jobcarddetail.php, whose own confirm button POSTs the 'unlock_dispatch_stock' action
+    // (production_dispatch_stock_reachable()'s jc['dispatchStockUnlocked'] flag) rather than navigating.
+    return '<a href="#" data-jc-dispatch-confirm="1" data-jc-dispatch-qty="' . h(purchasing_num($remaining)) . '" data-jc-dispatch-item="' . h($jcItemName) . '" title="Click to unlock Dispatch" style="display:inline-block;white-space:nowrap;font-size:12.5px;font-weight:700;color:#1C1917;border:1px solid var(--pp-stone-200);border-radius:8px;padding:8px 14px;text-decoration:none">' . $label . ' <i class="fa-solid fa-lock-open" style="font-size:10.5px;opacity:.6;margin-left:2px" title="Not yet unlocked - click to unlock"></i></a>';
+}
+
+/** Whether a job card is genuinely, fully finished: its own last stage (Dispatch) is marked done -
+ *  checked directly rather than via "is the job card's current stage done", since Dispatch can now be
+ *  completed ahead of its normal turn (see production_unlocked_tabs()) without currentStage itself ever
+ *  advancing past an earlier stage - a job card dispatched that way would otherwise still look like it's
+ *  sitting at Allocation everywhere that only checked the current stage's own status. */
+function production_jc_is_done(array $jc): bool {
+    return ($jc['stages']['Dispatch']['status'] ?? '') === 'done';
+}
+
+/** Whether this job card has genuinely dispatched real quantity via the Finished Goods Stock skip
+ *  shortcut (production_dispatch_stock_reachable()) while its own currentStage pointer never actually
+ *  advanced through Allocation..Final Inspection to get there. True only once an actual Dispatch entry
+ *  exists on THIS job card - never merely because the item has some unrelated stock sitting around
+ *  (that alone is shown only as a one-off preview on the Dispatch tab itself, not as settled fact
+ *  everywhere). Delegates to the dependency-free canonical definition in includes/data.php
+ *  (jc_dispatched_via_skip()) so every module's own stage display stays consistent with this one. */
+function production_jc_dispatched_via_skip(array $jc): bool {
+    return jc_dispatched_via_skip($jc);
+}
+
+/** The stage name to actually display for a job card - delegates to includes/data.php's
+ *  jc_display_stage_name(), kept here too as the production module's own familiar name for it. */
+function production_jc_display_stage_name(array $jc): string {
+    return jc_display_stage_name($jc);
+}
+
+/** Stage progress dots (stageTrackHtml). Reflects this job card's own actually-stored stage
+ *  statuses/currentStage - never inferred from the item's general Finished Goods Stock sitting around
+ *  (that alone can come from any job card for that item, not necessarily this one, so it isn't proof
+ *  this job card's own earlier stages are done). Two things can still mark Allocation..Final Inspection
+ *  complete here: (1) this job card has ALREADY genuinely dispatched via the stock-skip shortcut
+ *  (production_jc_dispatched_via_skip()) - shown everywhere, on every tab/view of this job card, since
+ *  that's real recorded progress; or (2) $previewStockSkip, passed true only by the one view reached
+ *  via the shortcut before anything's been dispatched yet (production_dispatch_stock_reachable(), for
+ *  an explicit ?tab=Dispatch request - see pages/jobcarddetail.php), as a one-off preview of what
+ *  dispatching now would skip, shown only on that one Dispatch-tab render. */
+function production_stage_track(array $jc, bool $previewStockSkip = false): string {
     $stages = stages();
+    $lastIdx = count($stages) - 1;
+    $showSkipped = production_jc_dispatched_via_skip($jc) || ($previewStockSkip && (int)($jc['currentStage'] ?? 0) < $lastIdx);
+    $doneFlags = [];
+    foreach ($stages as $i => $s) {
+        $doneFlags[$i] = (($jc['stages'][$s]['status'] ?? '') === 'done') || ($showSkipped && $i < $lastIdx);
+    }
     $html = '<div class="stage-track">';
     foreach ($stages as $i => $s) {
-        $st = $jc['stages'][$s] ?? ['status' => 'pending'];
-        $done = ($st['status'] ?? '') === 'done';
+        $done = $doneFlags[$i];
         $dotCls = $done ? 'done' : ($i === (int)($jc['currentStage'] ?? 0) ? 'active' : '');
-        $leftDone = $i > 0 && (($jc['stages'][$stages[$i - 1]]['status'] ?? '') === 'done');
+        $leftDone = $i > 0 && $doneFlags[$i - 1];
         $rowCls = ($leftDone ? ' line-l-done' : '') . ($done ? ' line-r-done' : '');
         $content = $done ? '<i class="fa-solid fa-check"></i>' : (string)($i + 1);
         $html .= '<div class="stage-col">
@@ -885,7 +1000,12 @@ function production_stage_track(array $jc): string {
 /** Tab keys unlocked so far for a job card: every stage up to and including currentStage (so a
  *  completed stage stays viewable/editable), plus 'ReadyForDispatch' once the final stage (Dispatch)
  *  is marked done. currentStage only ever advances via production_complete_stage(), so this reflects
- *  actual stored progress, not just what tab the user happens to be looking at. */
+ *  actual stored progress, not just what tab the user happens to be looking at. Deliberately does NOT
+ *  include Dispatch just because the item has Finished Goods Stock sitting there - that would make the
+ *  Dispatch tab (and its padlock) look unlocked everywhere, even to someone who never asked for the
+ *  stock-skip shortcut. That shortcut is offered only via the "Finished Goods Stock - Dispatch" badge
+ *  link, honored on a per-request basis in pages/jobcarddetail.php (production_dispatch_stock_reachable())
+ *  rather than baked into this general-purpose list. */
 function production_unlocked_tabs(array $jc): array {
     $allStages = stages();
     $idx = max(0, min((int)($jc['currentStage'] ?? 0), count($allStages) - 1));
@@ -893,6 +1013,38 @@ function production_unlocked_tabs(array $jc): array {
     $lastStage = end($allStages);
     if (($jc['stages'][$lastStage]['status'] ?? '') === 'done') $unlocked[] = 'ReadyForDispatch';
     return $unlocked;
+}
+
+/** Whether the "Finished Goods Stock - Dispatch" shortcut is even on the table for this job card right
+ *  now - the item's Finished Goods Stock on hand is enough to cover the WHOLE remaining order
+ *  (production_dispatch_order_remaining()), not merely some of it. A partial stock figure (e.g. 10 pcs
+ *  on hand against a 15-pcs order) is deliberately NOT enough - dispatching only part of the order still
+ *  needs the rest actually produced and inspected in the normal order, so this only turns true when
+ *  stock alone can fully satisfy the order with nothing left over to still walk through Allocation..
+ *  Final Inspection for. This alone does NOT unlock Dispatch - it only makes the badge clickable, to
+ *  open the "Unlock Dispatch?" popup; see production_dispatch_stock_reachable() for the actual unlock. */
+function production_dispatch_stock_available(array $jc): bool {
+    $allStages = stages();
+    $lastIdx = count($allStages) - 1;
+    if ((int)($jc['currentStage'] ?? 0) >= $lastIdx) return false;
+    $orderRemaining = production_dispatch_order_remaining($jc);
+    return $orderRemaining > 0 && production_jc_item_finished_stock($jc) >= $orderRemaining;
+}
+
+/** Whether Dispatch can actually be reached early, ahead of its normal turn, via the "Finished Goods
+ *  Stock - Dispatch" shortcut - true once this job card has already dispatched some of it that way
+ *  (continues to stay reachable once genuinely under way), OR the user has explicitly confirmed the
+ *  "Unlock Dispatch?" popup for it (the jc['dispatchStockUnlocked'] flag, set only by that one explicit
+ *  action - see pages/jobcarddetail.php's 'unlock_dispatch_stock' POST action). Stock being merely
+ *  available (production_dispatch_stock_available()) is NOT enough on its own - Dispatch stays locked in
+ *  the tab strip/stage track until the user deliberately unlocks it, even though the badge is already
+ *  clickable to let them do that. Kept separate from production_unlocked_tabs() (see its docblock) so
+ *  this never shows as a standing "unlocked" state there either, until actually confirmed. */
+function production_dispatch_stock_reachable(array $jc): bool {
+    $allStages = stages();
+    $lastIdx = count($allStages) - 1;
+    if ((int)($jc['currentStage'] ?? 0) >= $lastIdx) return false;
+    return production_dispatched_qty($jc) > 0 || !empty($jc['dispatchStockUnlocked']);
 }
 
 /** Job card stage tab strip (same markup/classes as the shared tabs_html(), so it looks identical) -
@@ -1083,7 +1235,6 @@ function production_entry_fields(string $stage, array $machines, array $e, array
 
     if ($stage === 'Allocation') {
         $allocRemaining = production_allocation_remaining($jc, $e['id'] ?? '');
-        $allocQty = !empty($e['qtyProduced']) ? $e['qtyProduced'] : (!empty($e['qty']) ? $e['qty'] : $allocRemaining);
         $emps = db_scoped('employees');
         $curAlloc = $v('allocatedTo', $jc['assignedTo'] ?? ($jc['assignedEmployee'] ?? ''));
         if ($curAlloc === '' && !empty($emps)) {
@@ -1104,7 +1255,7 @@ function production_entry_fields(string $stage, array $machines, array $e, array
             . '<select class="form-select" name="ent_allocatedto">' . $empOpts . '</select></div>';
 
         return $in(4, 'DATE', 'ent_date', 'date', $v('date', today()))
-            . $in(4, 'QTY ALLOCATED (Pcs)', 'ent_qty', 'number', $allocQty, 'min="0" max="' . h($allocRemaining) . '" readonly title="Fixed at the remaining unallocated quantity (' . h($allocRemaining) . ' Pcs) — not manually editable"')
+            . $inPh(4, 'QTY ALLOCATED (Pcs)', 'ent_qty', 'qtyProduced', $allocRemaining, 'min="0" max="' . h($allocRemaining) . '" title="Cannot exceed the remaining unallocated quantity (' . h($allocRemaining) . ' Pcs)"')
             . $allocSelect
             . $in(12, 'REMARKS', 'ent_remarks', '', $v('remarks', ''), 'placeholder="Notes before cutting starts"');
     }
@@ -1162,7 +1313,7 @@ function production_entry_fields(string $stage, array $machines, array $e, array
         $qtyDoneDefault = $v('qtyProduced', $machiningRemaining > 0 ? min(35, $machiningRemaining) : 0);
         return $h
             . $in(4, 'HOUR SLOT', 'ent_hour', '', $v('hour', ''), 'placeholder="08:00-09:00"')
-            . $in(4, 'QTY DONE (Pcs)', 'ent_qty', 'number', $qtyDoneDefault, 'min="0" title="Every piece logged here is added straight to Finished Goods stock"')
+            . $in(4, 'QTY DONE (Pcs)', 'ent_qty', 'number', $qtyDoneDefault, 'min="0" title="Pieces machined and ready for Final Inspection - only PASSED pieces there are added to Finished Goods stock"')
             . $in(4, 'OPERATOR', 'ent_operator', 'text', $v('operator', ''), 'placeholder="Operator name (comma separated)" autocomplete="off"');
     }
     if ($stage === 'Final Inspection' || $stage === 'Dispatch') {
@@ -1175,12 +1326,26 @@ function production_entry_fields(string $stage, array $machines, array $e, array
            . '<div class="col-4"><label class="form-label">MACHINE</label>' . production_machine_picker($machines, $e['machineSelect'] ?? null, 'all') . '</div>';
         if ($stage === 'Final Inspection') {
             $blocked = ($v('qtyChecked', '') === '' || (float)$v('qtyChecked', 0) <= 0) ? ' disabled' : '';
-            return $h . $in(4, 'QTY CHECKED', 'ent_qtychecked', 'number', $v('qtyChecked', ''), 'min="0" placeholder="Enter qty checked first"')
+            // Job card's own ordered Qty, how many pieces Machining has actually finished so far, and
+            // how many still haven't been confirmed Passed - shown right under Qty Checked so the
+            // inspector can see at a glance how many pieces there are to get through, without having to
+            // scroll up to the job card's own header or switch to the Machining tab.
+            $fiTotalQty = (float)($jc['qty'] ?? 0);
+            $fiMachiningDone = production_machining_done($jc);
+            $fiCheckRemaining = production_fi_check_remaining($jc, $e['id'] ?? '');
+            $fiPassRemaining = production_fi_pass_remaining($jc);
+            $fiHint = '<div class="col-12" style="margin-top:4px"><div style="font-size:11.5px;color:var(--pp-stone-500)">Job Card Qty: <b>' . h(purchasing_num($fiTotalQty)) . ' Pcs</b>'
+                . ' (' . ($fiPassRemaining > 0.0001 ? h(purchasing_num($fiPassRemaining)) . ' Pcs remaining to pass' : 'all pieces passed') . ')'
+                . ' &middot; Machining Qty Done: <b>' . h(purchasing_num($fiMachiningDone)) . ' Pcs</b>'
+                . ' (' . ($fiCheckRemaining > 0.0001 ? h(purchasing_num($fiCheckRemaining)) . ' Pcs remaining to check' : 'all pieces checked') . ')'
+                . '</div><div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:2px">Rejected automatically goes to Scrap Management, Rework automatically goes to Rework History - saving or editing this entry keeps both in sync, no separate step needed.</div></div>';
+            return $h . $in(4, 'QTY CHECKED', 'ent_qtychecked', 'number', $v('qtyChecked', ''), 'min="0" max="' . h($fiCheckRemaining) . '" placeholder="Enter qty checked first" title="Cannot exceed Machining Qty Done still available to inspect (' . h(purchasing_num($fiCheckRemaining)) . ' Pcs)"')
                 . $in(4, 'PASSED', 'ent_qtypassed', 'number', $v('qtyPassed', ''), 'min="0" data-fi-lock' . $blocked)
                 . $in(4, 'REJ.', 'ent_qtyrejected', 'number', $v('qtyRejected', ''), 'min="0" data-fi-lock' . $blocked)
                 . $in(4, 'REWORK', 'ent_qtyrework', 'number', $v('qtyRework', $blocked ? '' : 0), 'min="0" data-fi-lock' . $blocked)
                 . $in(4, 'INSPECTOR', 'ent_inspector', '', $v('inspector', ''), 'placeholder="Name"')
                 . $in(8, 'REMARKS', 'ent_remarks', '', $v('remarks', ''), 'placeholder="Rejection reason if any"')
+                . $fiHint
                 . '<script>(function(){var f=function(n){return document.querySelector("[name="+n+"]");},c=f("ent_qtychecked"),p=f("ent_qtypassed"),r=f("ent_qtyrejected"),w=f("ent_qtyrework");
 if(!c||!p)return;var locked=[p,r,w],num=function(x){return parseFloat(x.value)||0;},manualRej=false;
 function lock(){var on=!(num(c)>0);locked.forEach(function(x){x.disabled=on;if(on)x.value="";});if(!on&&w.value==="")w.value=0;}
@@ -1196,7 +1361,7 @@ r.addEventListener("input",function(){manualRej=true;});lock();})();</script>';
         // an already-logged entry's own saved value) - Job Order Purchase is the customer's own PO
         // reference against that SO, Job Order Sales is the SO's own id.
         $so = !empty($jc['soId']) ? db_find('saleOrders', $jc['soId']) : null;
-        return $h . $in(4, 'QTY DISPATCHED', 'ent_qty', 'number', $v('qtyProduced', $dispatchRemaining), 'min="0" max="' . h($dispatchRemaining) . '" title="Cannot exceed the customer\'s ordered quantity still to dispatch (' . h($dispatchRemaining) . ')"')
+        return $h . $in(4, 'QTY DISPATCHED', 'ent_qty', 'number', $v('qtyProduced', $dispatchRemaining), 'min="1" max="' . h($dispatchRemaining) . '" title="Enter 1 to ' . h($dispatchRemaining) . ' Pcs - cannot exceed the Finished Goods Stock still available to dispatch"')
             . $in(4, 'VEHICLE NO', 'ent_vehicle', '', $v('vehicleNo', ''), 'placeholder="TN-38-AB-1234"')
             . $in(4, 'DRIVER NAME', 'ent_driver', '', $v('driverName', ''), 'placeholder="Driver name"')
             . $in(4, 'JOB ORDER PURCHASE', 'ent_joOrderPurchase', '', $v('jobOrderPurchase', (string)($so['clientPO'] ?? '')), 'placeholder="Job Order Purchase No."')
@@ -1274,7 +1439,7 @@ function production_entry_view(array $e, string $stage, string $closeUrl): strin
        . '<a class="btn-soft" href="' . h($closeUrl) . '" style="text-decoration:none">Close</a></div><div class="row g-3" style="font-size:13.5px">';
     foreach ($r as $row) {
         $h .= '<div class="col-sm-6"><div style="font-size:11.5px;font-weight:700;color:var(--pp-stone-400);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:2px">' . h($row[0])
-            . '</div><div style="font-weight:600;color:var(--pp-stone-800)">' . h($row[1]) . '</div></div>';
+            . '</div><div style="font-weight:600;color:#1C1917">' . h($row[1]) . '</div></div>';
     }
     return $h . '</div></div>';
 }
@@ -1360,9 +1525,10 @@ function production_stage_report(array $jc, string $stage): array {
 
 /** Printable "First Off & Stage Inspection Log" — the Machining-tab Finished Goods hourly inspection
  *  table (parameters/spec/min/max/first-off + hourly observed values), laid out as an A4 landscape
- *  log sheet with company header and sign-off row, mirroring the paper QA log book. Opens as an HTML
- *  print preview (Ctrl+P / native print dialog, auto-triggered on load), not downloaded as a PDF -
- *  same pattern as billing_invoice_print_preview(). Exits. */
+ *  log sheet with company header and sign-off row, mirroring the paper QA log book. Downloaded as a
+ *  real PDF (A4 landscape via Dompdf's own page orientation, not a CSS rotate-the-page hack - that
+ *  trick only exists to work around printer drivers defaulting their paper tray to portrait when
+ *  printing live from the browser; Dompdf sets the PDF's own page box directly). Exits. */
 function production_fg_log_print(array $jc): void {
     $co = company($jc['companyId'] ?? null) ?: current_company();
     $so = db_find('saleOrders', $jc['soId'] ?? '');
@@ -1390,20 +1556,8 @@ function production_fg_log_print(array $jc): void {
 <!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>First Off & Stage Inspection Log <?= h($jc['id']) ?></title>
 <style>
   *{box-sizing:border-box;}
-  body{font-family:"DejaVu Sans",Arial,Helvetica,sans-serif;color:#000;background:#f0f0f0;margin:0;font-size:8.5px;line-height:1.15;}
-  .toolbar{padding:10px 20px;border-bottom:1px solid #ddd;display:flex;gap:10px;align-items:center;background:#fff;position:sticky;top:0;z-index:10;}
-  .toolbar a{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:1px solid #ccc;border-radius:6px;color:#333;text-decoration:none;font-size:12px;font-weight:600;}
-  .toolbar a.print-btn{background:#c0392b;color:#fff;border-color:#c0392b;}
-  .toolbar span{color:#777;font-size:11.5px;}
-  .sheet{width:100%;margin:0;background:#fff;display:flex;flex-direction:column;flex:1;}
-  /* On screen: shown upright and horizontal (landscape), same orientation it will print in - just not
-     yet rotated into the portrait physical page box, so it reads naturally while previewing. */
-  .rotate-box{box-sizing:border-box;width:297mm;padding:4mm;background:#fff;display:flex;flex-direction:column;}
-  /* Absorbs whatever vertical space the tables above don't use, so the sign-off row and footer always
-     sit at the bottom of the physical sheet instead of leaving a blank gap below a short table. Only
-     does anything when .rotate-box has a fixed height (the print page box, set below) - on screen,
-     with no fixed height, it collapses to 0 and has no effect. */
-  .fg-grow{flex:1;}
+  body{font-family:"DejaVu Sans",Arial,Helvetica,sans-serif;color:#000;background:#fff;margin:0;font-size:8.5px;line-height:1.15;}
+  .sheet{width:100%;margin:0;background:#fff;}
   .doc-title{text-align:center;font-weight:700;font-size:12px;letter-spacing:.3px;padding:6px 8px;}
   .jc-title{padding:0 0 6px;}
   .jc-title-h{font-weight:800;font-size:15px;}
@@ -1421,25 +1575,10 @@ function production_fg_log_print(array $jc): void {
   .meta-fld b{font-weight:700;}
   .sign-row td{padding:20px 6px 4px;font-size:8px;vertical-align:bottom;border-top:none;}
   .footer-note{text-align:center;font-size:7px;color:#555;padding:6px 0 0;}
-  /* This sheet is naturally landscape (297mm wide). Many printers/print drivers default their paper
-     tray to portrait regardless of the PDF's page box, which would clip a true landscape page. So the
-     PDF page itself is kept portrait (A4) and the content is rotated 90deg (.rotate-box) to fill it -
-     rotate the printed sheet 90deg to read it, same trick as the classic browser-print rotate hack.
-     Only applied for actual printing (@media print below) - the on-screen preview stays unrotated. */
-  @page{size:A4 portrait;margin:0;}
-  @media print{
-    .toolbar{display:none;}
-    .rotate-box{position:absolute;top:0;left:0;height:210mm;transform-origin:top left;transform:rotate(90deg) translateY(-210mm);}
-  }
+  @page{size:A4 landscape;margin:4mm;}
 </style>
 </head>
 <body>
-  <div class="toolbar">
-    <a href="<?= h($_SERVER['HTTP_REFERER'] ?? url('jobcarddetail', ['id' => $jc['id']])) ?>">&larr; Back</a>
-    <span>This is an A4 landscape preview. Use Print (Ctrl+P) or Save as PDF. Keep <b>Layout: Portrait</b> and <b>Margins: None</b> in the print dialog &mdash; the sheet rotates into landscape automatically.</span>
-    <a href="javascript:window.print()" class="print-btn" style="margin-left:auto">&#128438; Print / Save PDF</a>
-  </div>
-  <div class="rotate-box">
   <div class="sheet">
     <div class="jc-title">
       <div class="jc-title-h">Job Card</div>
@@ -1519,7 +1658,7 @@ function production_fg_log_print(array $jc): void {
         <?php endfor; ?>
       </tbody>
     </table>
-    <table class="t fg-grow" style="table-layout:fixed;border-top:none">
+    <table class="t" style="table-layout:fixed;border-top:none">
       <thead>
         <tr>
           <th rowspan="3" style="width:3%">Sl<br>No</th>
@@ -1564,12 +1703,9 @@ function production_fg_log_print(array $jc): void {
     </table>
     <div class="footer-note">This is a Computer Generated Inspection Log</div>
   </div>
-  </div>
-  <script>window.addEventListener('load', function () { window.print(); });</script>
 </body></html>
     <?php
-    echo ob_get_clean();
-    exit;
+    pdf_stream('First Off & Stage Inspection Log ' . $jc['id'], ob_get_clean(), '', 'a4', 'landscape');
 }
 
 /** Scrap log form fields (scrapLogForm). $id = production_jc_identity($jc), shown read-only so the operator
@@ -1701,6 +1837,13 @@ function production_entry_errors(string $stage, array $machines, array $jc = [],
         $e = array_merge($e, production_check_numbers(['ent_qtychecked' => ['Quantity checked', true], 'ent_qtypassed' => ['Passed', true, true],
             'ent_qtyrejected' => ['Rejected', true, true], 'ent_qtyrework' => ['Rework', true, true]]),
             production_check_text(['ent_partname' => 'Part name', 'ent_inspector' => 'Inspector', 'ent_remarks' => 'Remarks']));
+        // Can't check more pieces than Machining has actually finished so far - that remaining balance
+        // (across every other Final Inspection entry) is the ceiling, never user-inflatable.
+        $fiCheckRemaining = production_fi_check_remaining($jc, $excludeEntryId);
+        $qtyCheckedRaw = post('ent_qtychecked');
+        if (!$e && $qtyCheckedRaw !== '' && is_numeric($qtyCheckedRaw) && (float)$qtyCheckedRaw > $fiCheckRemaining) {
+            $e[] = 'Quantity checked cannot exceed the Machining Qty Done still available to inspect (' . purchasing_num($fiCheckRemaining) . ' Pcs)';
+        }
         if (!$e && post_num('ent_qtypassed') + post_num('ent_qtyrejected') + post_num('ent_qtyrework') > post_num('ent_qtychecked'))
             $e[] = 'Passed + Rejected + Rework cannot exceed Qty Checked';
     } elseif ($stage === 'Dispatch') {
@@ -1732,25 +1875,60 @@ function production_fi_passed(array $jc): float {
     return $n;
 }
 
-/** Pieces of the job card's own ordered Qty not yet confirmed Passed at Final Inspection. Inspecting/
- *  passing more than the ordered qty is fine (overage), but the stage can't be marked complete - and
- *  Dispatch can't draw from Finished Goods for this order - while fewer than the ordered qty have
- *  actually passed QC. */
-function production_fi_pass_remaining(array $jc): float {
-    return max(0.0, round((float)($jc['qty'] ?? 0) - production_fi_passed($jc), 3));
-}
-
 function production_dispatched_qty(array $jc): float {
     $n = 0.0;
     foreach ($jc['stages']['Dispatch']['entries'] ?? [] as $e) $n += (float)($e['qtyProduced'] ?? 0);
     return $n;
 }
 
-/** Quantity still available to dispatch: the smaller of (a) Final-Inspection-passed qty and (b) the job
- *  card's own ordered Qty, minus what's already been logged at Dispatch. A dispatch entry can never claim
- *  more pieces than actually passed QC, and - even when extra stock exists from overproduction at
- *  Machining - can never claim more than the customer actually ordered on this job card; any genuine
- *  surplus stays in Finished Goods for the next order to draw on instead of being force-dispatched here.
+/** Total Qty Done logged across every Machining-stage hourly entry so far. */
+function production_machining_done(array $jc): float {
+    $done = 0.0;
+    foreach ($jc['stages']['Machining']['entries'] ?? [] as $e) $done += (float)($e['qtyProduced'] ?? 0);
+    return round($done, 3);
+}
+
+/** The item's current Finished Goods stock, minus whatever THIS job card has itself already
+ *  contributed to it (its own Final-Inspection-passed qty still sitting there, net of anything it's
+ *  dispatched) - i.e. stock that genuinely comes from elsewhere (an earlier run, another job card). Used
+ *  as a stable baseline for production_jc_effective_target(): using the raw, ever-changing total directly
+ *  would create a feedback loop where logging this job card's own passed qty shrinks its own remaining
+ *  target out from under it, since that same qty just raised the stock figure being subtracted. */
+function production_jc_other_finished_stock(array $jc): float {
+    $ownInStock = max(0.0, production_fi_passed($jc) - production_dispatched_qty($jc));
+    return max(0.0, round(production_jc_item_finished_stock($jc) - $ownInStock, 3));
+}
+
+/** How much of this job card's own ordered Qty still genuinely needs to be produced, after crediting
+ *  whatever's already sitting in Finished Goods Inventory from elsewhere (production_jc_other_finished_
+ *  stock()) - e.g. ordered 50, 35 already in stock from an earlier run of the same item, only 15
+ *  actually need to go through Allocation/Machining/Final Inspection here. Drives
+ *  production_allocation_remaining() / production_machining_remaining() / production_fi_pass_remaining()
+ *  so all three stages' own "still to do" figures shrink together, at the user's own explicit request. */
+function production_jc_effective_target(array $jc): float {
+    return max(0.0, round((float)($jc['qty'] ?? 0) - production_jc_other_finished_stock($jc), 3));
+}
+
+/** Pieces of the job card's own ordered Qty not yet confirmed Passed at Final Inspection. Inspecting/
+ *  passing more than the ordered qty is fine (overage), but the stage can't be marked complete - and
+ *  Dispatch can't draw from Finished Goods for this order - while fewer than the ordered qty have
+ *  actually passed QC. */
+function production_fi_pass_remaining(array $jc): float {
+    return max(0.0, round(production_jc_effective_target($jc) - production_fi_passed($jc), 3));
+}
+
+/** Quantity still available to dispatch: the smaller of (a) the job card's own ordered Qty and (b)
+ *  whichever is larger of Final-Inspection-passed qty or the item's own current stock already sitting in
+ *  Finished Goods Inventory - minus what's already been logged at Dispatch. Normally a dispatch entry
+ *  can't claim more than actually passed this job card's own QC step; stock already sitting in Finished
+ *  Goods (e.g. from an earlier run of the same item) is allowed to cover the gap too, at the user's own
+ *  explicit request, so goods that are physically on hand aren't blocked from shipping just because this
+ *  particular job card's own Final Inspection entry hasn't been logged yet. Either way, it can never
+ *  exceed what the customer actually ordered on this job card.
+ *  Allocation is NOT subtracted here - it's the same physical pieces at an earlier stage of this same
+ *  pipeline (Allocation -> ... -> Final Inspection -> Dispatch), not a separate claim on stock, so
+ *  reserving the full ordered Qty at Allocation (the normal case) must not then zero out Dispatch once
+ *  those same pieces have actually passed QC.
  *  Pass the entry's own id via $excludeEntryId when editing it, so its own previous qty isn't counted
  *  against itself. */
 function production_dispatch_remaining(array $jc, string $excludeEntryId = ''): float {
@@ -1759,18 +1937,72 @@ function production_dispatch_remaining(array $jc, string $excludeEntryId = ''): 
         if ($excludeEntryId !== '' && ($e['id'] ?? '') === $excludeEntryId) continue;
         $dispatched += (float)($e['qtyProduced'] ?? 0);
     }
-    $cap = min((float)($jc['qty'] ?? 0), production_fi_passed($jc));
+    $cap = min((float)($jc['qty'] ?? 0), max(production_fi_passed($jc), production_jc_item_finished_stock($jc)));
     return max(0.0, round($cap - $dispatched, 3));
 }
 
-/** Pieces still available to allocate at the Allocation stage: SO qty minus what other entries already allocated. */
+/** Pieces of the job card's own ordered Qty not yet dispatched - the full order total, never capped at
+ *  what's currently available to ship (unlike production_dispatch_remaining(), which IS capped that way
+ *  and exists only to size the entry form's own input ceiling - "how much can I enter right now"). Used
+ *  to gate "Mark Stage Complete" on Dispatch: that must require the WHOLE order shipped, not just that
+ *  nothing more happens to be ready yet - otherwise a partial dispatch (e.g. 25 of 50 Pcs, the rest still
+ *  awaiting Final Inspection) would wrongly read as "stage complete" the moment Final Inspection just
+ *  happens to not be ahead of it. */
+function production_dispatch_order_remaining(array $jc): float {
+    $dispatched = 0.0;
+    foreach ($jc['stages']['Dispatch']['entries'] ?? [] as $e) $dispatched += (float)($e['qtyProduced'] ?? 0);
+    return max(0.0, round((float)($jc['qty'] ?? 0) - $dispatched, 3));
+}
+
+/** Pieces still available to allocate at the Allocation stage: the larger of (a) the job card's own
+ *  effective target (production_jc_effective_target() - ordered Qty, credited for stock already on hand
+ *  from elsewhere) or (b) the item's own Finished Goods Stock figure (so stock that's already sitting
+ *  there can still be deliberately allocated/reserved against this job card, at the user's own explicit
+ *  request, instead of being blocked just because nothing new needs producing) - never more than the job
+ *  card's own ordered Qty, since allocating past what the customer actually ordered makes no sense - and
+ *  with whatever's already been Dispatched off that same ordered Qty taken out too, since pieces already
+ *  shipped neither need producing nor are still sitting in stock to allocate against - minus what other
+ *  entries already allocated. */
 function production_allocation_remaining(array $jc, string $excludeEntryId = ''): float {
     $allocated = 0.0;
     foreach ($jc['stages']['Allocation']['entries'] ?? [] as $e) {
         if ($excludeEntryId !== '' && ($e['id'] ?? '') === $excludeEntryId) continue;
         $allocated += (float)($e['qtyProduced'] ?? 0);
     }
-    return max(0.0, round((float)($jc['qty'] ?? 0) - $allocated, 3));
+    $ceiling = min((float)($jc['qty'] ?? 0), max(production_jc_effective_target($jc), production_jc_item_finished_stock($jc)));
+    $ceiling = max(0.0, $ceiling - production_dispatched_qty($jc));
+    return max(0.0, round($ceiling - $allocated, 3));
+}
+
+/** Pieces that genuinely still MUST be allocated before the Allocation stage can be marked complete -
+ *  unlike production_allocation_remaining() (which also lets you optionally log entries against stock
+ *  that's merely sitting there or already dispatched), this is only the job card's own effective target
+ *  (production_jc_effective_target() - truly unproduced pieces, after crediting stock already on hand)
+ *  minus whatever's already been Dispatched off this same order and whatever's already been allocated.
+ *  Pieces already covered by existing Finished Goods Stock, or already shipped, don't need a manual
+ *  Allocation entry logged for them just to let the stage move on. */
+function production_allocation_required_remaining(array $jc): float {
+    $allocated = 0.0;
+    foreach ($jc['stages']['Allocation']['entries'] ?? [] as $e) $allocated += (float)($e['qtyProduced'] ?? 0);
+    $required = max(0.0, production_jc_effective_target($jc) - production_dispatched_qty($jc));
+    return max(0.0, round($required - $allocated, 3));
+}
+
+/** Pieces still available to log as Qty Checked at Final Inspection: what Machining has actually
+ *  finished so far minus what other Final Inspection entries already logged as Qty Checked - can't
+ *  inspect more pieces than have actually been machined yet. A "Rework recovery" entry (auto-created by
+ *  pages/completereworkform.php when a rework completes) is skipped here - it's a re-check of pieces
+ *  that were already machined and already checked once (by the original entry that sent them to rework
+ *  in the first place), not fresh Machining output, so counting its own Qty Checked again here would
+ *  subtract the same pieces from Machining Qty Done twice. */
+function production_fi_check_remaining(array $jc, string $excludeEntryId = ''): float {
+    $checked = 0.0;
+    foreach ($jc['stages']['Final Inspection']['entries'] ?? [] as $e) {
+        if ($excludeEntryId !== '' && ($e['id'] ?? '') === $excludeEntryId) continue;
+        if (!empty($e['isReworkRecovery'])) continue;
+        $checked += (float)($e['qtyChecked'] ?? 0);
+    }
+    return max(0.0, round(production_machining_done($jc) - $checked, 3));
 }
 
 /** Pieces still available to log at the Machining stage: job card's own Qty minus what other Machining
@@ -1782,7 +2014,7 @@ function production_machining_remaining(array $jc, string $excludeEntryId = ''):
         if ($excludeEntryId !== '' && ($e['id'] ?? '') === $excludeEntryId) continue;
         $done += (float)($e['qtyProduced'] ?? 0);
     }
-    return max(0.0, round((float)($jc['qty'] ?? 0) - $done, 3));
+    return max(0.0, round(production_jc_effective_target($jc) - $done, 3));
 }
 
 /** Role check that must run BEFORE any POST handling (layout_start() only runs after it). */

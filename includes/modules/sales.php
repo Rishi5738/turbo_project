@@ -46,6 +46,50 @@ function sales_line_items(array $rec): array {
     ]];
 }
 
+/** A Sale Order's billable line items: filters out "Customer"-type lines (raw material the customer
+ *  supplies themselves for job-work), which aren't invoiced directly - they're already reflected via
+ *  the invoice's own MATERIAL COST deduction (see production_so_material_cost()). Keys are preserved
+ *  as the original index within sales_line_items($s), so an invoice can record exactly which line(s)
+ *  (by index) it billed - see sales_so_invoiced_line_indexes() - letting a Sale Order be invoiced
+ *  across more than one invoice over time instead of only ever once. */
+function sales_billable_lines(array $s): array {
+    return array_filter(sales_line_items($s), fn($l) => ($l['type'] ?? 'company') !== 'customer');
+}
+
+/** Which of a Sale Order's billable line indices (per sales_billable_lines(), 0-based) have already
+ *  been invoiced, across every invoice raised against it so far. */
+function sales_so_invoiced_line_indexes(array $so): array {
+    $out = [];
+    $allIndexes = null;
+    foreach (db_where('invoices', 'soId', $so['id'] ?? '') as $inv) {
+        if (array_key_exists('soLineIndexes', $inv)) {
+            foreach ($inv['soLineIndexes'] ?? [] as $idx) $out[(int)$idx] = true;
+        } else {
+            // A legacy invoice, saved before per-line tracking existed. Back then an invoice could only
+            // ever be raised once per Sale Order, so its mere existence meant the WHOLE order was already
+            // billed - treat every one of its billable lines as invoiced rather than risk showing them as
+            // available (and double-billable) again.
+            if ($allIndexes === null) $allIndexes = array_keys(sales_billable_lines($so));
+            foreach ($allIndexes as $idx) $out[$idx] = true;
+        }
+    }
+    return array_keys($out);
+}
+
+/** This Sale Order's billable lines that have NOT yet been invoiced by any existing invoice - what a
+ *  new "Generate Invoice" pass still has available to bill. Each line carries its original index (key
+ *  'origIndex') so the form can tell the API exactly which SO line(s) a new invoice is for. */
+function sales_so_remaining_lines(array $s): array {
+    $invoiced = array_flip(sales_so_invoiced_line_indexes($s));
+    $out = [];
+    foreach (sales_billable_lines($s) as $idx => $l) {
+        if (isset($invoiced[$idx])) continue;
+        $l['origIndex'] = $idx;
+        $out[] = $l;
+    }
+    return $out;
+}
+
 /** A sale order's Sale Order Bill attachments; back-compat with legacy records that only ever
  *  had a single `billCopy` object (before multi-file upload was supported). */
 function sales_bill_copies(array $so): array {
@@ -61,6 +105,24 @@ function sales_subtotal(array $rec): float {
     return $sum;
 }
 
+/** This order's grand total including GST (subtotal + CGST + SGST, both already blended per-line). */
+function sales_so_grand_total(array $so): float {
+    $subtotal = sales_subtotal($so);
+    $gstPct = sales_num($so['cgstPct'] ?? 0) + sales_num($so['sgstPct'] ?? 0);
+    return round($subtotal * (1 + $gstPct / 100), 2);
+}
+
+/** Value of this Sale Order still owed and NOT already reflected elsewhere: Grand Total, minus
+ *  whatever's already been invoiced off it (that portion already shows up in the customer's
+ *  Outstanding via its own invoice - see api/invoices.php), minus any Advance Received against it.
+ *  Floored at 0 so a fully-invoiced or fully-advanced order never goes negative. */
+function sales_so_uninvoiced_balance(array $so): float {
+    $grandTotal = sales_so_grand_total($so);
+    $invoicedValue = sum_by(db_where('invoices', 'soId', $so['id']), 'total');
+    $advance = sales_num($so['advanceReceived'] ?? 0);
+    return max(0.0, round($grandTotal - $invoicedValue - $advance, 2));
+}
+
 /** Badge for a sale order status. */
 function sales_so_status_badge(array $s): string {
     $st = (string)($s['status'] ?? '');
@@ -73,15 +135,20 @@ function sales_invoice_status_badge(array $i): string {
     return '<span class="badge-pp ' . $cls . '">' . h(strtoupper(str_replace('-', ' ', $st))) . '</span>';
 }
 
-/** Stage tracker used on the sale order 360 page (legacy stageTrackHtml). */
+/** Stage tracker used on the sale order 360 page (legacy stageTrackHtml). Mirrors
+ *  production_stage_track() - a job card dispatched via the Finished Goods Stock skip shortcut
+ *  (jc_dispatched_via_skip(), includes/data.php) shows every earlier stage complete here too, so this
+ *  page doesn't disagree with the job card detail page's own track. */
 function sales_stage_track_html(array $jc): string {
     $stageNames = stages();
+    $lastIdx = count($stageNames) - 1;
     $cur = (int)($jc['currentStage'] ?? 0);
+    $showSkipped = jc_dispatched_via_skip($jc);
     $html = '<div class="stage-track">';
     foreach ($stageNames as $i => $s) {
-        $done = (($jc['stages'][$s]['status'] ?? '') === 'done');
+        $done = (($jc['stages'][$s]['status'] ?? '') === 'done') || ($showSkipped && $i < $lastIdx);
         $dotCls = $done ? 'done' : ($i === $cur ? 'active' : '');
-        $leftDone = $i > 0 && (($jc['stages'][$stageNames[$i - 1]]['status'] ?? '') === 'done');
+        $leftDone = $i > 0 && ((($jc['stages'][$stageNames[$i - 1]]['status'] ?? '') === 'done') || ($showSkipped && $i - 1 < $lastIdx));
         $rowCls = ($leftDone ? ' line-l-done' : '') . ($done ? ' line-r-done' : '');
         $dot = $done ? '<i class="fa-solid fa-check"></i>' : ($i + 1);
         $html .= '<div class="stage-col"><div class="stage-dot-row' . $rowCls . '"><div class="stage-dot ' . $dotCls . '" title="' . h($s) . '">' . $dot . '</div></div>'
@@ -270,7 +337,7 @@ function sales_dc_document_html(array $d): string {
       . '<div><b>Date:</b> ' . h(fmt_date($d['date'] ?? '')) . '</div>'
       . '<div><b>Invoice Ref:</b> <span class="mono">' . h(($d['invoiceId'] ?? '') !== '' ? $d['invoiceId'] : '-') . '</span></div></div>'
       . '<div class="text-end"><div style="font-size:11px;font-weight:700;color:var(--pp-stone-400);text-transform:uppercase;letter-spacing:0.3px;margin-bottom:3px">Consignee / Customer</div>'
-      . '<div style="font-weight:700;font-size:14px;color:var(--pp-stone-800)">' . h($cust['name'] ?? '-') . '</div>'
+      . '<div style="font-weight:700;font-size:14px;color:#1C1917">' . h($cust['name'] ?? '-') . '</div>'
       . '<div style="color:var(--pp-stone-500)">GSTIN: ' . h($cust ? ($cust['gstin'] ?? '') : '-') . '</div>'
       . '<div style="color:var(--pp-stone-500)">' . h($cust['address'] ?? '') . '</div></div></div>'
       . '<table class="pp-table mt-3"><thead><tr><th>Item Description</th><th>HSN/SAC</th><th style="text-align:right">Qty</th><th style="text-align:right">Amount (₹)</th></tr></thead><tbody><tr>'
@@ -294,6 +361,18 @@ function sales_dc_print(array $d): void {
     $qty = $d['qty'] ?? 0;
     $amount = (float)($d['itemAmount'] ?? 0);
     $hsn = ($d['hsn'] ?? '') !== '' ? $d['hsn'] : '-';
+    // State code is always a GSTIN's first 2 digits and PAN its 3rd-12th characters.
+    $gstinStateCode = function (?string $g): string {
+        $g = strtoupper(trim((string)$g));
+        return preg_match('/^\d{2}/', $g) ? substr($g, 0, 2) : '-';
+    };
+    $gstinPan = function (?string $g): string {
+        $g = strtoupper(trim((string)$g));
+        return strlen($g) === 15 ? substr($g, 2, 10) : '-';
+    };
+    $coStateCode = $gstinStateCode($co['gstin'] ?? '');
+    $coPan = $gstinPan($co['gstin'] ?? '');
+    $custStateCode = $cust ? $gstinStateCode($cust['gstin'] ?? '') : '-';
 
     ob_start();
     ?>
@@ -305,23 +384,39 @@ function sales_dc_print(array $d): void {
   .toolbar a{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:1px solid #ccc;border-radius:6px;color:#333;text-decoration:none;font-size:12px;font-weight:600;}
   .toolbar a.print-btn{background:#c0392b;color:#fff;border-color:#c0392b;}
   .toolbar span{color:#777;font-size:11.5px;}
-  .sheet{width:100%;margin:0;background:#fff;}
-  .doc-title{text-align:center;font-weight:800;font-size:13px;letter-spacing:1.5px;padding:3px 8px;}
-  .box{border:1px solid #000;}
+  .sheet{width:100%;margin:0;background:#fff;min-height:287mm;}
+  <?php // A plain table (not flexbox - Dompdf doesn't reliably render display:flex; it was collapsing
+        // the logo/brand/title into stacked lines instead of sitting side by side) for the dark
+        // letterhead banner. ?>
+  .doc-letterhead{width:100%;border-collapse:collapse;background:#1c1c1c;border-radius:4px;margin-bottom:8px;}
+  .doc-letterhead td{border:0;padding:8px 14px;color:#fff;vertical-align:middle;}
+  .doc-letterhead .brand-cell{width:1%;white-space:nowrap;}
+  .doc-letterhead .brand-inner{border:0;border-collapse:collapse;}
+  .doc-letterhead .brand-inner td{border:0;padding:0;vertical-align:middle;}
+  .doc-letterhead .sq{width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#ff8a3d,#e8590c);text-align:center;font-size:11px;font-weight:800;color:#fff;}
+  .doc-letterhead .sq img{width:28px;height:28px;object-fit:cover;}
+  .doc-letterhead .brand-label{font-size:15px;font-weight:700;padding-left:8px !important;white-space:nowrap;}
+  .doc-letterhead .doc-title-label{font-size:18px;font-weight:800;letter-spacing:.3px;text-align:right;}
+  @media print{.doc-letterhead{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}
+  .box{border:1.5px solid #000;min-height:262mm;}
   .t{width:100%;border-collapse:collapse;}
   .t td,.t th{border:0.5px solid #000;padding:4px 6px;font-size:11px;vertical-align:top;}
   .t th{font-weight:700;text-align:left;background:#f0f0f0;}
   .center{text-align:center;} .right{text-align:right;} .mono{font-variant-numeric:tabular-nums;}
-  .company-name{font-weight:800;font-size:15px;letter-spacing:.1px;}
+  .company-logo-sq{width:46px;height:46px;flex:0 0 46px;border-radius:9px;background:linear-gradient(135deg,#ff8a3d,#e8590c);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:#fff;overflow:hidden;}
+  .company-logo-sq img{width:100%;height:100%;object-fit:cover;}
+  .company-name{font-weight:800;font-size:17px;letter-spacing:.1px;}
   .lbl{font-size:9.5px;font-weight:700;color:#555;text-transform:uppercase;letter-spacing:.3px;}
+  .section-hdr{text-align:center;font-weight:700;font-size:10.5px;background:#f0f0f0;padding:3px 6px;}
   .grand td{font-weight:800;}
   .footer-note{text-align:center;font-size:9.5px;color:#555;padding:3px 0 0;}
-  @page{size:A4 portrait;margin:8mm;}
+  @page{size:A4 portrait;margin:5mm;}
   @media print{
     html,body{margin:0;padding:0;background:#fff;}
     .toolbar{display:none;}
     .t td,.t th{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-    .t th{background:#f0f0f0 !important;}
+    .t th,.section-hdr{background:#f0f0f0 !important;}
+    .company-logo-sq{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   }
 </style>
 </head>
@@ -332,95 +427,154 @@ function sales_dc_print(array $d): void {
     <a href="javascript:window.print()" class="print-btn" style="margin-left:auto">&#128438; Print / Save PDF</a>
   </div>
   <div class="sheet">
-    <div class="doc-title">DELIVERY CHALLAN</div>
+    <table class="doc-letterhead"><tr>
+      <td class="brand-cell">
+        <table class="brand-inner"><tr>
+          <td class="sq"><?php if (!empty($co['logo'])): ?><img src="<?= h($co['logo']) ?>"><?php else: ?><?= h(strtoupper(substr((string)($co['code'] ?? 'TG'), 0, 2))) ?><?php endif; ?></td>
+          <td class="brand-label"><?= h($co['name'] ?? 'Turbo Group ERP') ?></td>
+        </tr></table>
+      </td>
+      <td class="doc-title-label">Delivery Challan</td>
+    </tr></table>
     <div class="box">
-      <!-- Company header — centered -->
-      <table class="t hdr-table">
+      <!-- Company header — logo + name/address centered -->
+      <table class="t hdr-table" style="border-top:0.5px solid #000">
         <tr>
           <td style="text-align:center;padding:10px 8px;border:none">
-            <div class="company-name"><?= h($co['name'] ?? '') ?></div>
-            <?php if (!empty($co['address'])): ?><div style="margin-top:2px"><?= nl2br(h($co['address'])) ?></div><?php endif; ?>
-            <?php if (!empty($co['gstin'])): ?><div style="margin-top:3px">GSTIN/UIN: <b><?= h($co['gstin']) ?></b></div><?php endif; ?>
-            <?php $contactBits = array_filter([!empty($co['phone']) ? 'Phone: '.$co['phone'] : '', !empty($co['email']) ? 'Email: '.$co['email'] : '']); ?>
-            <?php if ($contactBits): ?><div style="color:#444;margin-top:2px"><?= h(implode('  |  ', $contactBits)) ?></div><?php endif; ?>
+            <?php if (!empty($co['address'])): ?><div><?= nl2br(h($co['address'])) ?></div><?php endif; ?>
+            <?php $contactBits = array_filter([!empty($co['phone']) ? 'Ph: '.$co['phone'] : '', !empty($co['email']) ? 'E-mail: '.$co['email'] : '']); ?>
+            <?php if ($contactBits): ?><div style="color:#444;margin-top:2px"><?= h(implode('  &middot;  ', $contactBits)) ?></div><?php endif; ?>
           </td>
         </tr>
       </table>
-      <!-- DC No / Date / Consignee -->
-      <table class="t meta-table" style="border-top:0.5px solid #000">
+      <!-- GSTIN / State Code / PAN -->
+      <table class="t" style="border-top:none">
         <tr>
-          <td style="width:50%;border-left:none">
-            <div><span class="lbl">Delivery Challan No.</span><br><b class="mono" style="font-size:12px"><?= h($d['id']) ?></b></div>
-            <div style="margin-top:5px"><span class="lbl">Dated</span><br><b><?= h(fmt_date($d['date'] ?? '')) ?></b></div>
-            <?php if (!empty($d['invoiceId'])): ?>
-            <div style="margin-top:5px"><span class="lbl">Against Invoice No.</span><br><span class="mono"><?= h(($inv['billNo'] ?? '') ?: $d['invoiceId']) ?></span></div>
-            <?php endif; ?>
-          </td>
-          <td style="width:50%;border-right:none">
-            <span class="lbl">Consignee (Ship To)</span>
-            <div style="font-weight:700;font-size:12px;margin-top:2px"><?= h($cust['name'] ?? '-') ?></div>
-            <?php if (!empty($cust['address'])): ?><div style="margin-top:2px"><?= nl2br(h($cust['address'])) ?></div><?php endif; ?>
-            <?php if (!empty($cust['gstin'])): ?><div style="margin-top:3px">GSTIN/UIN: <b><?= h($cust['gstin']) ?></b></div><?php endif; ?>
-          </td>
+          <td style="width:14%;border-left:none"><span class="lbl">GSTIN</span></td>
+          <td style="width:36%"><b class="mono"><?= h(($co['gstin'] ?? '') !== '' ? $co['gstin'] : '-') ?></b></td>
+          <td style="width:14%"><span class="lbl">State Code</span></td>
+          <td style="width:12%"><b><?= h($coStateCode) ?></b></td>
+          <td style="width:12%"><span class="lbl">PAN</span></td>
+          <td style="width:12%;border-right:none"><b class="mono"><?= h($coPan) ?></b></td>
         </tr>
       </table>
-      <!-- Items table — grows to fill space; spacer row expands -->
+      <!-- Receiver details / DC metadata -->
+      <table class="t meta-table" style="border-top:none;table-layout:fixed">
+        <tr>
+          <td colspan="2" class="section-hdr" style="border-left:none">Details of receiver (Shipped To)</td>
+          <td style="width:16%;border-left:none"><span class="lbl">DC No</span></td>
+          <td colspan="2" style="border-right:none"><b class="mono"><?= h($d['id']) ?></b></td>
+        </tr>
+        <tr>
+          <td style="width:16%;border-left:none"><span class="lbl">Name</span></td>
+          <td colspan="2"><b><?= h($cust['name'] ?? '-') ?></b></td>
+          <td style="width:16%"><span class="lbl">DC date</span></td>
+          <td style="border-right:none"><?= h(fmt_date($d['date'] ?? '')) ?></td>
+        </tr>
+        <tr>
+          <td style="border-left:none;vertical-align:top"><span class="lbl">Address</span></td>
+          <td colspan="2" style="vertical-align:top"><?= !empty($cust['address']) ? nl2br(h($cust['address'])) : '-' ?></td>
+          <td><span class="lbl">Reference no</span></td>
+          <td style="border-right:none">-</td>
+        </tr>
+        <tr>
+          <td style="border-left:none"><span class="lbl">State</span></td>
+          <td colspan="2"><?= h(($cust['state'] ?? '') !== '' ? $cust['state'] : '-') ?></td>
+          <td><span class="lbl">Mode of Transport</span></td>
+          <td style="border-right:none">Road</td>
+        </tr>
+        <tr>
+          <td style="border-left:none"><span class="lbl">GSTIN</span></td>
+          <td colspan="2"><?= h(($cust['gstin'] ?? '') !== '' ? $cust['gstin'] : '-') ?></td>
+          <td><span class="lbl">Vehicle no</span></td>
+          <td style="border-right:none" class="mono"><?= h(($d['vehicleNo'] ?? '') !== '' ? $d['vehicleNo'] : '-') ?></td>
+        </tr>
+        <tr>
+          <td style="border-left:none;border-bottom:none"><span class="lbl">State Code</span></td>
+          <td colspan="2" style="border-bottom:none"><?= h($custStateCode) ?></td>
+          <td style="border-bottom:none"><span class="lbl">Place of supply</span></td>
+          <td style="border-right:none;border-bottom:none"><?= h(($cust['state'] ?? '') !== '' ? $cust['state'] : '-') ?></td>
+        </tr>
+      </table>
+      <table class="t" style="border-top:none">
+        <tr><td style="border-left:none;border-right:none"><span class="lbl">Nature of Processing Required</span></td></tr>
+      </table>
+      <!-- Items table -->
       <table class="t items-table" style="border-top:none">
         <thead><tr>
-          <th style="width:5%">Sl<br>No</th>
+          <th style="width:6%">S.No</th>
+          <th style="width:10%">Code</th>
           <th>Description of Goods</th>
-          <th style="width:13%">HSN/SAC</th>
-          <th class="right" style="width:10%">Qty</th>
-          <th class="right" style="width:15%">Amount (₹)</th>
+          <th style="width:12%">HSN</th>
+          <th class="right" style="width:9%">Qty</th>
+          <th class="right" style="width:9%">Rate</th>
+          <th style="width:8%">Per</th>
+          <th class="right" style="width:14%">Amount</th>
         </tr></thead>
         <tbody>
           <tr>
             <td class="center">1</td>
+            <td class="center">-</td>
             <td><?= h($d['item'] ?? '') ?></td>
             <td class="mono"><?= h($hsn) ?></td>
             <td class="right mono"><?= h($qty) ?></td>
+            <td class="right mono">-</td>
+            <td class="center">Nos</td>
             <td class="right mono"><?= h(indian_number($amount)) ?></td>
           </tr>
           <!-- Total row -->
           <tr style="border-top:0.5px solid #000">
-            <td colspan="3" style="border-left:none;border-bottom:none"></td>
+            <td colspan="6" style="border-left:none;border-bottom:none"></td>
             <td class="right" style="border-bottom:none"><b>Total</b></td>
-            <td class="right mono" style="border-bottom:none"><b>₹ <?= h(indian_number($amount)) ?></b></td>
+            <td class="right mono" style="border-bottom:none"><b><?= h(indian_number($amount)) ?></b></td>
           </tr>
         </tbody>
       </table>
-      <!-- Vehicle / Driver -->
+      <!-- Remarks / Place / Date -->
       <table class="t" style="border-top:none">
         <tr>
-          <td style="width:50%;border-left:none">
-            <span class="lbl">Vehicle No.</span><br><b class="mono"><?= h(($d['vehicleNo'] ?? '') !== '' ? $d['vehicleNo'] : '-') ?></b>
+          <td style="width:60%;border-left:none;vertical-align:top">
+            <span class="lbl">Remarks</span>
+            <?php if (!empty($d['invoiceId'])): ?><div style="margin-top:2px;font-size:10px;color:#333">Against Invoice: <span class="mono"><?= h(($inv['billNo'] ?? '') ?: $d['invoiceId']) ?></span></div><?php endif; ?>
           </td>
-          <td style="width:50%;border-right:none">
-            <span class="lbl">Driver Name</span><br><b><?= h(($d['driverName'] ?? '') !== '' ? $d['driverName'] : '-') ?></b>
+          <td style="width:40%;border-right:none;vertical-align:top" class="right">
+            <div style="font-size:10.5px">for <b><?= h($co['name'] ?? '') ?></b></div>
+            <div style="height:36px"></div>
+            <div style="font-size:10.5px">signature of supplier/manufacturer/Authorised Signatory</div>
           </td>
+        </tr>
+        <tr>
+          <td style="border-left:none;border-bottom:none"><span class="lbl">Place</span><br><?= h($co['city'] ?? ($co['state'] ?? '-')) ?></td>
+          <td style="border-right:none;border-bottom:none" class="right"><span class="lbl">Date</span><br><?= h(fmt_date($d['date'] ?? '')) ?></td>
         </tr>
       </table>
-      <!-- Declaration + Signature -->
+      <!-- Processing factory acknowledgement -->
+      <table class="t" style="border-top:none">
+        <tr><td class="section-hdr" style="border-left:none;border-right:none">To be filled by the processing factory in Original and Duplicate Challans</td></tr>
+      </table>
+      <table class="t" style="border-top:none;table-layout:fixed">
+        <tr>
+          <td style="width:4%;border-left:none">1</td>
+          <td style="width:16%">Date &amp; Time of receipt</td>
+          <?php for ($i = 0; $i < 10; $i++): ?><td style="width:8%;<?= $i === 9 ? 'border-right:none' : '' ?>">&nbsp;</td><?php endfor; ?>
+        </tr>
+        <tr><td style="border-left:none">2</td><td colspan="11">Quantity Despatched (Nos / Weight / Meter) and entered in account</td></tr>
+        <tr><td style="border-left:none">3</td><td colspan="11">Nature of Processing / manufacturing done</td></tr>
+        <tr><td style="border-left:none">4</td><td colspan="11">Quantity of waste material returned to the Parent factory</td></tr>
+        <tr><td style="border-left:none;border-right:none">5</td><td colspan="11" style="border-right:none">Value / Amount cleared in the job work / processing</td></tr>
+      </table>
       <table class="t" style="border-top:none">
         <tr>
-          <td style="width:58%;border-left:none;border-bottom:none;padding:5px 6px;vertical-align:top">
-            <div class="lbl">Declaration</div>
-            <div style="font-size:10px;margin-top:2px;color:#333">Goods once dispatched are subject to the terms of the referenced invoice. Certified that the above particulars are true and correct.</div>
-          </td>
-          <td style="width:42%;border-right:none;border-bottom:none;padding:5px 6px;vertical-align:top" class="right">
-            <div style="font-size:10.5px">for <b><?= h($co['name'] ?? '') ?></b></div>
-            <div style="height:45px"></div>
-            <div style="font-size:10.5px">Authorised Signatory</div>
-          </td>
+          <td style="border-left:none;border-right:none;border-top:none;border-bottom:none;font-size:10px;color:#333">Certified that we have received the goods under this challan and the same has been entered in the account book.</td>
         </tr>
+      </table>
+      <table class="t" style="border-top:none">
         <tr>
-          <td colspan="2" style="border-left:none;border-right:none;border-bottom:none;padding:5px 6px">
-            <div class="lbl">Received the above goods in good condition</div>
-            <div style="height:40px"></div>
-            <div style="display:flex;justify-content:space-between;font-size:10.5px;color:#333">
-              <span>Receiver's Signature &amp; Seal</span>
-              <span>Date: _______________</span>
-            </div>
+          <td style="border-left:none;border-right:none;border-top:none;border-bottom:none;height:70mm;vertical-align:bottom">
+            <table style="width:100%;border:0;font-size:10.5px"><tr>
+              <td style="border:0;padding:0;vertical-align:bottom">Name &amp; Address of the Factory<br>Date :</td>
+              <td style="border:0;padding:0;vertical-align:bottom;text-align:right">Signature of the processor<br>with seal</td>
+            </tr></table>
           </td>
         </tr>
       </table>

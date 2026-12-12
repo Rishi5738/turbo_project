@@ -6,10 +6,39 @@ require_login();
 $co = current_company();
 $reqVendorId = get('vendorId');
 
+// Every vendor with a positive outstanding balance, broken down into each of their own unpaid Purchase
+// Orders separately (purchasing_po_balance()) - mirrors the customer-side Payment Receipt form's own
+// "Select Outstanding Amount" grouping (pages/paymentform.php), so a vendor payment can be aimed at
+// paying off one specific PO instead of only ever the blended total.
 $vendorDues = [];
 foreach (db_scoped('vendors') as $vd) {
     $due = round((float)($vd['outstanding'] ?? 0), 2);
-    if ($due > 0.005) $vendorDues[$vd['id']] = ['vendor' => $vd, 'due' => $due];
+    if ($due <= 0.005) continue;
+
+    $amounts = [];
+    foreach (db_where('purchaseOrders', 'vendorId', $vd['id']) as $vpo) {
+        $poBal = purchasing_po_balance($vpo);
+        if ($poBal <= 0.005) continue;
+        $amounts[] = [
+            'label' => 'Purchase Order (' . $vpo['id'] . ') Balance — ' . inr($poBal),
+            'value' => (string)$poBal,
+            'type' => 'po',
+        ];
+    }
+    // Only worth offering as its own option when it's not just restating the one PO balance already
+    // above (i.e. there's more than one unpaid PO making it up).
+    if (count($amounts) > 1) {
+        $amounts[] = [
+            'label' => 'Total Vendor Outstanding — ' . inr($due),
+            'value' => (string)$due,
+            'type' => 'total',
+        ];
+    }
+    if (!$amounts) {
+        $amounts[] = ['label' => 'Total Vendor Outstanding — ' . inr($due), 'value' => (string)$due, 'type' => 'total'];
+    }
+
+    $vendorDues[$vd['id']] = ['vendor' => $vd, 'due' => $due, 'amounts' => $amounts];
 }
 
 $selectedVendorId = ($reqVendorId !== '' && isset($vendorDues[$reqVendorId])) ? $reqVendorId
@@ -26,10 +55,36 @@ layout_start('vendorpaymentform');
             <select class="form-select" name="vendorId" id="vendorSelect">
               <option value="" disabled <?= $selectedVendorId === '' ? 'selected' : '' ?>>Select Vendor...</option>
 <?php foreach ($vendorDues as $vid => $vd): ?>
-              <option value="<?= h($vid) ?>" data-due="<?= h($vd['due']) ?>"<?= $selectedVendorId === $vid ? ' selected' : '' ?>><?= h($vd['vendor']['name'] ?? '') ?> — Balance <?= h(inr($vd['due'])) ?></option>
+              <option value="<?= h($vid) ?>" data-due="<?= h($vd['due']) ?>" data-amounts="<?= h(json_encode($vd['amounts'])) ?>"<?= $selectedVendorId === $vid ? ' selected' : '' ?>><?= h($vd['vendor']['name'] ?? '') ?> — Balance <?= h(inr($vd['due'])) ?></option>
 <?php endforeach; if (!$vendorDues): ?>
               <option value="">No vendors with an outstanding balance</option>
 <?php endif; ?>
+            </select>
+          </div>
+          <div class="col-12">
+            <label class="form-label">SELECT OUTSTANDING AMOUNT *</label>
+            <select class="form-select" id="amtDropdown">
+<?php
+// Grouped by what it actually is - this vendor's own unpaid Purchase Orders, each separately, instead
+// of only ever a single blended figure - same grouping the customer-side Payment Receipt form uses for
+// its own "Select Outstanding Amount" (pages/paymentform.php).
+$vpAmountGroupLabels = ['po' => 'Purchase Order', 'total' => 'Total'];
+if ($selectedVendorId !== '' && !empty($vendorDues[$selectedVendorId]['amounts'])):
+    $vpAmountGroups = [];
+    foreach ($vendorDues[$selectedVendorId]['amounts'] as $vpOpt) {
+        $vpAmountGroups[$vpAmountGroupLabels[$vpOpt['type']] ?? 'Other'][] = $vpOpt;
+    }
+    foreach ($vpAmountGroups as $vpGroupLabel => $vpGroupOpts):
+?>
+              <optgroup label="<?= h($vpGroupLabel) ?>">
+<?php foreach ($vpGroupOpts as $vpOpt): ?>
+                <option value="<?= h($vpOpt['value']) ?>"<?= $vpOpt['type'] === 'total' ? ' selected' : '' ?>><?= h($vpOpt['label']) ?></option>
+<?php endforeach; ?>
+              </optgroup>
+<?php
+    endforeach;
+endif;
+?>
             </select>
           </div>
           <div class="col-md-6 col-12"><label class="form-label">AMOUNT (₹) *</label><input type="number" class="form-control" name="amount" id="vpayAmount" step="any" placeholder="Enter amount" value="<?= $selectedVendorId !== '' ? h($vendorDues[$selectedVendorId]['due']) : '' ?>"></div>
@@ -53,13 +108,56 @@ layout_start('vendorpaymentform');
       var form = document.getElementById('vpayForm');
       var errBox = document.getElementById('vpayFormError');
       var vendorSelect = document.getElementById('vendorSelect');
+      var amtDropdown = document.getElementById('amtDropdown');
       var amtInput = document.getElementById('vpayAmount');
 
+      // Same grouping the server-rendered dropdown uses (see vendorpaymentform.php's own
+      // $vpAmountGroupLabels) - rebuilds "Select Outstanding Amount" for whichever vendor is now
+      // selected, grouped by Purchase Order vs the combined Total.
+      var VP_GROUP_LABELS = { po: 'Purchase Order', total: 'Total' };
+      function updateAmountDropdown() {
+        if (!vendorSelect || !amtDropdown) return;
+        var opt = vendorSelect.options[vendorSelect.selectedIndex];
+        var amounts = [];
+        try { amounts = opt && opt.dataset.amounts ? JSON.parse(opt.dataset.amounts) : []; } catch (e) { amounts = []; }
+        amtDropdown.innerHTML = '';
+        if (!amounts.length) {
+          amtDropdown.innerHTML = '<option value="">No amounts available</option>';
+          return;
+        }
+        var groups = {}, groupOrder = [];
+        amounts.forEach(function (a) {
+          var label = VP_GROUP_LABELS[a.type] || 'Other';
+          if (!groups[label]) { groups[label] = []; groupOrder.push(label); }
+          groups[label].push(a);
+        });
+        var selectedOption = null;
+        groupOrder.forEach(function (groupLabel) {
+          var og = document.createElement('optgroup');
+          og.label = groupLabel;
+          groups[groupLabel].forEach(function (a) {
+            var op = document.createElement('option');
+            op.value = a.value;
+            op.textContent = a.label;
+            // Defaults to the combined "Total" option (same as this form's previous, single-figure
+            // behavior) when one exists; otherwise the lone option is the only, and therefore default,
+            // choice anyway.
+            if (a.type === 'total') { op.selected = true; selectedOption = op; }
+            og.appendChild(op);
+          });
+          amtDropdown.appendChild(og);
+        });
+        if (!selectedOption && amtDropdown.options.length) amtDropdown.options[0].selected = true;
+        amtInput.value = amtDropdown.value;
+      }
+
       if (vendorSelect) {
-        vendorSelect.addEventListener('change', function () {
-          var opt = vendorSelect.options[vendorSelect.selectedIndex];
-          var due = opt ? parseFloat(opt.dataset.due) : NaN;
-          if (!isNaN(due)) amtInput.value = due;
+        vendorSelect.addEventListener('change', updateAmountDropdown);
+        updateAmountDropdown();
+      }
+      if (amtDropdown) {
+        amtDropdown.addEventListener('change', function () {
+          if (amtDropdown.value !== '') amtInput.value = amtDropdown.value;
         });
       }
 

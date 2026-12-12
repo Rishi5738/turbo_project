@@ -25,21 +25,49 @@ layout_start('reportToolBased');
     <div class="card-pp">
       <table class="pp-table">
         <thead><tr><th>Tool</th><th>Category</th><th>Machine Type</th><th>Current Stock</th><th>Rated Life (Hrs)</th><th>Used Life (Hrs)</th><th>Life Used</th><th>Status</th></tr></thead>
-        <tbody>
-        <?php foreach ($tools as $t):
-            $rated = (float)($t['ratedLifeHours'] ?? 0);
-            $lifePct = $rated ? min(100, (int)round((float)($t['usedLifeHours'] ?? 0) / $rated * 100)) : null;
-            $low = (float)($t['currentStock'] ?? 0) <= (float)($t['lowStockLevel'] ?? 0);
-            $end = $lifePct !== null && $lifePct >= 90; ?>
-          <tr><td><?= h($t['name'] ?? '') ?></td><td><?= h(($t['category'] ?? '') ?: '-') ?></td><td><?= h(($t['machineType'] ?? '') ?: '-') ?></td><td class="mono"><?= h(core_num($t['currentStock'] ?? 0)) ?> <?= h(($t['unit'] ?? '') ?: 'Pcs') ?></td>
-            <td class="mono"><?= $rated ? h(core_num($rated)) : '-' ?></td><td class="mono"><?= h(core_num($t['usedLifeHours'] ?? 0)) ?></td>
-            <td><?= $lifePct !== null ? $lifePct . '%' : '-' ?></td>
-            <td><span class="badge-pp <?= $low ? 'badge-red' : ($end ? 'badge-amber' : 'badge-green') ?>"><?= $low ? 'LOW STOCK' : ($end ? 'LIFE END' : 'OK') ?></span></td>
-          </tr>
-        <?php endforeach; if (!$tools): ?>
-          <tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-screwdriver-wrench"></i>No tools tracked yet — add tools under Inventory</div></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="toolRepTbody"><tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading tools&hellip;</div></td></tr></tbody>
       </table>
     </div>
+<script>
+(function () {
+  var BASE = window.APP_BASE_URL || '';
+  var tbody = document.getElementById('toolRepTbody');
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+  function num(n) { return (Number(n) || 0).toLocaleString('en-IN'); }
+
+  function render(tools) {
+    if (!tools.length) {
+      tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-screwdriver-wrench"></i>No tools tracked yet — add tools under Inventory</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    tools.forEach(function (t) {
+      var rated = Number(t.ratedLifeHours) || 0;
+      var used = Number(t.usedLifeHours) || 0;
+      var lifePct = rated ? Math.min(100, Math.round(used / rated * 100)) : null;
+      var low = (Number(t.currentStock) || 0) <= (Number(t.lowStockLevel) || 0);
+      var end = lifePct !== null && lifePct >= 90;
+      var statusCls = low ? 'badge-red' : (end ? 'badge-amber' : 'badge-green');
+      var statusLabel = low ? 'LOW STOCK' : (end ? 'LIFE END' : 'OK');
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td>' + esc(t.name || '') + '</td>' +
+        '<td>' + esc(t.category || '-') + '</td>' +
+        '<td>' + esc(t.machineType || '-') + '</td>' +
+        '<td class="mono">' + esc(num(t.currentStock || 0)) + ' ' + esc(t.unit || 'Pcs') + '</td>' +
+        '<td class="mono">' + (rated ? esc(num(rated)) : '-') + '</td>' +
+        '<td class="mono">' + esc(num(used)) + '</td>' +
+        '<td>' + (lifePct !== null ? lifePct + '%' : '-') + '</td>' +
+        '<td><span class="badge-pp ' + statusCls + '">' + statusLabel + '</span></td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  fetch(BASE + '/api/tools.php', { credentials: 'same-origin' })
+    .then(function (r) { return r.json(); })
+    .then(function (data) { render(data.tools || []); })
+    .catch(function () { tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state">Could not load tools.</div></td></tr>'; });
+})();
+</script>
 <?php layout_end();

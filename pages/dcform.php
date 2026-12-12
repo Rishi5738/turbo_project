@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/modules/sales.php';
+require_once __DIR__ . '/../includes/modules/production.php';
 require_login();
 
 $co = current_company();
@@ -26,13 +27,31 @@ foreach (db_scoped('deliveryChallans') as $dcRow) {
         if ($invRow && !empty($invRow['soId'])) $usedDcSoIds[$invRow['soId']] = true;
     }
 }
-$invs = array_values(array_filter($allInvs, function ($inv) use ($usedDcInvoices, $usedDcSoIds, $d) {
+// Only an order whose production is actually finished (every one of its job cards reached Done) is
+// ready to leave the building - an invoice raised earlier doesn't by itself mean the goods are ready.
+$soAllDone = function (array $inv) {
+    $soId = $inv['soId'] ?? '';
+    if ($soId === '') return true; // no linked Sale Order to check against - don't block on it
+    $so = db_find('saleOrders', $soId);
+    if (!$so) return true;
+    $items = production_jobcards_for_order($so, null);
+    if (!$items) return true; // no job cards raised for this order yet - nothing to wait on
+    foreach ($items as $it) if (!$it['isDone']) return false;
+    return true;
+};
+$invs = array_values(array_filter($allInvs, function ($inv) use ($usedDcInvoices, $usedDcSoIds, $d, $soAllDone) {
     if ($d && ($d['invoiceId'] ?? '') === $inv['id']) return true;
     if (isset($usedDcInvoices[$inv['id']])) return false;
     if (!empty($inv['soId']) && isset($usedDcSoIds[$inv['soId']])) return false;
+    if (!$soAllDone($inv)) return false;
     return true;
 }));
 $v = $d ?? [];
+$vSoId = '';
+if ($d && !empty($d['invoiceId'])) {
+    $selInv = db_find('invoices', $d['invoiceId']);
+    $vSoId = $selInv['soId'] ?? '';
+}
 $invHsn = function (array $inv): string {
     $distinct = array_values(array_unique(array_filter(array_column(sales_line_items($inv), 'hsn'))));
     if (count($distinct) > 1) return 'Multiple';
@@ -50,17 +69,18 @@ layout_start('dc');
         <div class="col-12"><label class="form-label">INVOICE *</label>
           <select class="form-select" name="dcInvoice" id="dcInvoiceSel">
             <?php foreach ($invs as $i): ?>
-              <option value="<?= h($i['id']) ?>" data-item="<?= h($i['item'] ?? '') ?>" data-qty="<?= h($i['qty'] ?? 0) ?>" data-amount="<?= h($i['itemAmount'] ?? 0) ?>" data-hsn="<?= h($invHsn($i)) ?>" <?= ($v['invoiceId'] ?? '') === $i['id'] ? 'selected' : '' ?>><?= h((($i['billNo'] ?? '') ?: $i['id']) . ' — ' . ($i['item'] ?? '') . ' (Qty: ' . ($i['qty'] ?? 0) . ')') ?></option>
+              <option value="<?= h($i['id']) ?>" data-item="<?= h($i['item'] ?? '') ?>" data-qty="<?= h($i['qty'] ?? 0) ?>" data-amount="<?= h($i['itemAmount'] ?? 0) ?>" data-hsn="<?= h($invHsn($i)) ?>" data-so="<?= h($i['soId'] ?? '') ?>" <?= ($v['invoiceId'] ?? '') === $i['id'] ? 'selected' : '' ?>><?= h((($i['billNo'] ?? '') ?: $i['id']) . ' — ' . ($i['item'] ?? '') . ' (Qty: ' . ($i['qty'] ?? 0) . ')' . (!empty($i['soId']) ? ' — SO: ' . $i['soId'] : '')) ?></option>
             <?php endforeach; ?>
             <?php if (!$invs): ?>
-              <option value="">All invoices have already had delivery challans generated</option>
+              <option value="">No invoices ready for dispatch — only a fully completed order can get a Delivery Challan</option>
             <?php endif; ?>
           </select>
         </div>
         <div class="col-12"><div class="nav-section" style="margin:0 0 4px">Item Being Dispatched (from the selected invoice)</div></div>
-        <div class="col-4"><label class="form-label">QUANTITY</label><input class="form-control" id="dcQty" value="<?= h($v['qty'] ?? '') ?>" readonly placeholder="-"></div>
-        <div class="col-4"><label class="form-label">ITEM AMOUNT (₹)</label><input class="form-control" id="dcRate" value="<?= h(isset($v['itemAmount']) ? indian_number($v['itemAmount']) : '') ?>" readonly placeholder="-"></div>
-        <div class="col-4"><label class="form-label">HSN CODE</label><input class="form-control mono" id="dcHsn" value="<?= h($v['hsn'] ?? '') ?>" readonly placeholder="-"></div>
+        <div class="col-3"><label class="form-label">SALE ORDER NO.</label><input class="form-control mono" id="dcSo" value="<?= h($vSoId) ?>" readonly placeholder="-"></div>
+        <div class="col-3"><label class="form-label">QUANTITY</label><input class="form-control" id="dcQty" value="<?= h($v['qty'] ?? '') ?>" readonly placeholder="-"></div>
+        <div class="col-3"><label class="form-label">ITEM AMOUNT (₹)</label><input class="form-control" id="dcRate" value="<?= h(isset($v['itemAmount']) ? indian_number($v['itemAmount']) : '') ?>" readonly placeholder="-"></div>
+        <div class="col-3"><label class="form-label">HSN CODE</label><input class="form-control mono" id="dcHsn" value="<?= h($v['hsn'] ?? '') ?>" readonly placeholder="-"></div>
         <div class="col-6"><label class="form-label">VEHICLE NO</label><input class="form-control" name="dcVehicle" placeholder="TN-38-AB-1234" value="<?= h($v['vehicleNo'] ?? '') ?>"></div>
         <div class="col-6"><label class="form-label">DRIVER NAME</label><input class="form-control" name="dcDriver" placeholder="Driver name" value="<?= h($v['driverName'] ?? '') ?>"></div>
       </div>
@@ -85,12 +105,14 @@ layout_start('dc');
       var qtyEl = document.getElementById('dcQty');
       var rateEl = document.getElementById('dcRate');
       var hsnEl = document.getElementById('dcHsn');
+      var soEl = document.getElementById('dcSo');
       function syncInvoiceFields() {
         var opt = invoiceSel.selectedOptions && invoiceSel.selectedOptions[0];
-        if (!opt || opt.value === '') { qtyEl.value = ''; rateEl.value = ''; hsnEl.value = ''; return; }
+        if (!opt || opt.value === '') { qtyEl.value = ''; rateEl.value = ''; hsnEl.value = ''; soEl.value = ''; return; }
         qtyEl.value = opt.dataset.qty || '';
         rateEl.value = opt.dataset.amount ? Number(opt.dataset.amount).toLocaleString('en-IN') : '';
         hsnEl.value = opt.dataset.hsn && opt.dataset.hsn !== '-' ? opt.dataset.hsn : '';
+        soEl.value = opt.dataset.so || '';
       }
       invoiceSel.addEventListener('change', syncInvoiceFields);
       // On a new DC, select.js intentionally blanks the selection shortly after load (so a POST form

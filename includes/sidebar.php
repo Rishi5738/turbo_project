@@ -4,6 +4,13 @@ $__active = active_nav_id($GLOBALS['layout_view'] ?? 'dashboard');
 $__co = current_company();
 ?>
 <div class="sidebar" id="sidebar">
+<button type="button" class="sidebar-close-btn" id="sidebarCloseBtn" aria-label="Close menu"><i class="fa-solid fa-xmark"></i></button>
+<div class="sidebar-embers">
+  <span style="left:18%;animation-delay:0s"></span>
+  <span style="left:32%;animation-delay:1.2s"></span>
+  <span style="left:10%;animation-delay:2.4s"></span>
+  <span style="left:24%;animation-delay:3.6s"></span>
+</div>
 <div class="sidebar-brand"><?php if (!empty($__co['logo'])): ?><img src="<?php echo h($__co['logo']); ?>" style="width:30px;height:30px;flex:0 0 30px;object-fit:cover;border-radius:8px"><?php else: ?><div class="sq">TG</div><?php endif; ?><div class="brand-text"><span class="name"><?php echo h($__co['name'] ?? 'Turbo Group ERP'); ?></span><?php if (!empty($__co['code'])): ?><span class="code">(<?php echo h($__co['code']); ?>)</span><?php endif; ?></div></div>
 <?php foreach (nav_for_role(current_user_role()) as $sec):
     $items = array_filter($sec['items'], function ($it) use ($__co) {
@@ -29,10 +36,47 @@ $__co = current_company();
 </div>
 <?php endforeach; ?>
 </div>
+<div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 <script>
 (function () {
   var sidebar = document.getElementById('sidebar');
   if (!sidebar) return;
+
+  // Mobile off-canvas toggle: the hamburger button lives in navbar.php, the sidebar and its
+  // backdrop are here. Below the 820px breakpoint, .sidebar sits translateX(-100%) off-screen
+  // (see style.css) until .open is added. Closes on backdrop click, nav-item click, or Escape so
+  // picking a page or tapping outside always dismisses it rather than leaving it stuck open.
+  var toggleBtn = document.getElementById('sidebarToggleBtn');
+  var backdrop = document.getElementById('sidebarBackdrop');
+  function openSidebar() {
+    sidebar.classList.add('open');
+    if (backdrop) backdrop.classList.add('show');
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
+    document.body.classList.add('sidebar-locked');
+  }
+  function closeSidebar() {
+    sidebar.classList.remove('open');
+    if (backdrop) backdrop.classList.remove('show');
+    if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
+    document.body.classList.remove('sidebar-locked');
+  }
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', function () {
+      if (sidebar.classList.contains('open')) closeSidebar(); else openSidebar();
+    });
+  }
+  var closeBtn = document.getElementById('sidebarCloseBtn');
+  if (closeBtn) closeBtn.addEventListener('click', closeSidebar);
+  if (backdrop) backdrop.addEventListener('click', closeSidebar);
+  sidebar.addEventListener('click', function (e) {
+    if (e.target.closest('.nav-item')) closeSidebar();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closeSidebar();
+  });
+  window.addEventListener('resize', function () {
+    if (window.innerWidth > 820) closeSidebar();
+  });
 
   // Collapsible nav sections: each .nav-group's collapsed/expanded state persists across page loads
   // (full navigations, not an SPA) via localStorage, keyed by section name. The section containing the

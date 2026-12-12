@@ -105,7 +105,7 @@ if (get('edit') !== '') {
       <div class="row g-3" style="font-size:13.5px">
         <?= purchasing_field('Debit Note No.', '<div class="mono" style="font-weight:600">' . h($d['id']) . '</div>') ?>
         <?= purchasing_field('Date', '<div style="font-weight:600">' . h(fmt_date($d['date'] ?? '')) . '</div>') ?>
-        <?= purchasing_field('Vendor', '<div style="font-weight:600;color:var(--pp-stone-800)">' . h($v['name'] ?? '-') . '</div>') ?>
+        <?= purchasing_field('Vendor', '<div style="font-weight:600;color:#1C1917">' . h($v['name'] ?? '-') . '</div>') ?>
         <?= purchasing_field('Related Return No.', '<div class="mono" style="font-weight:600">' . h(($d['returnId'] ?? '') ?: '-') . '</div>') ?>
         <?= purchasing_field('Debit Amount', '<div class="mono" style="font-weight:700;color:var(--pp-green);font-size:15px">' . h(inr($d['amount'] ?? 0)) . '</div>') ?>
         <?= purchasing_field('Status', '<div><span class="badge-pp badge-blue">' . h(upper($st)) . '</span></div>') ?>

@@ -23,12 +23,6 @@ if (is_post() && post('action') === 'save_days') {
 $reminderDays = (int)setting_get('soReminderDays', 15);
 $today = today();
 
-// Every active (not completed) Sale Order whose Delivery Due Date falls inside the configured window -
-// same rule notifications.php's sweep uses for the bell, and the same list the Dashboard's Reminder
-// Master card shows (core_so_reminders_list()), shown here as a live, browsable list so this page is a
-// working reminder dashboard for Sale Orders, not just a settings field.
-$rows = core_so_reminders_list();
-
 layout_start('remindermaster');
 ?>
     <div class="page-head">
@@ -51,8 +45,8 @@ layout_start('remindermaster');
           </div>
           <div class="col-md-5 ms-md-auto">
             <div style="background:var(--pp-stone-50,#f8fafc);border:1px solid var(--pp-stone-200,#e2e8f0);border-radius:6px;padding:10px 14px;font-size:12px;color:var(--pp-stone-500);line-height:1.6">
-              Currently notifying <b style="color:var(--pp-stone-800)"><?= h($reminderDays) ?> day(s)</b> before each Sale Order's Delivery Due Date —
-              e.g. a due date of <b style="color:var(--pp-stone-800)"><?= h(fmt_date(add_days($today, $reminderDays))) ?></b> would start notifying today.
+              Currently notifying <b style="color:#1C1917"><?= h($reminderDays) ?> day(s)</b> before each Sale Order's Delivery Due Date —
+              e.g. a due date of <b style="color:#1C1917"><?= h(fmt_date(add_days($today, $reminderDays))) ?></b> would start notifying today.
             </div>
           </div>
         </div>
@@ -65,33 +59,64 @@ layout_start('remindermaster');
     </div>
 
     <div class="card-pp card-flush mt-3">
-      <h6 style="padding:16px 20px 0"><i class="fa-solid fa-truck-fast"></i> Sale Orders Due Within <?= h($reminderDays) ?> Day(s)</h6>
+      <h6 style="padding:16px 20px 0"><i class="fa-solid fa-truck-fast"></i> Sale Orders Due Within <span id="remDaysLabel"><?= h($reminderDays) ?></span> Day(s)</h6>
       <div class="table-responsive">
       <table class="pp-table">
         <thead><tr><th>SO No.</th><th>Customer</th><th>Item</th><th>Delivery Due Date</th><th>Status</th></tr></thead>
-        <tbody>
-        <?php foreach ($rows as $r): $s = $r['so']; $daysLeft = $r['daysLeft']; ?>
-          <tr data-href="<?= h(url('saleorderdetail', ['id' => $s['id']])) ?>">
-            <td class="mono" style="font-weight:600"><a href="<?= h(url('saleorderdetail', ['id' => $s['id']])) ?>" style="color:inherit;text-decoration:none"><?= h($s['id']) ?></a></td>
-            <td><?= h(($r['cust']['name'] ?? '') ?: '-') ?></td>
-            <td><?= h($s['item'] ?? '') ?></td>
-            <td><?= h(fmt_date($r['dueDate'])) ?></td>
-            <td>
-              <?php if ($daysLeft < 0): ?>
-                <span class="badge-pp badge-red">OVERDUE BY <?= abs($daysLeft) ?>D</span>
-              <?php elseif ($daysLeft === 0): ?>
-                <span class="badge-pp badge-amber">DUE TODAY</span>
-              <?php else: ?>
-                <span class="badge-pp badge-blue">DUE IN <?= $daysLeft ?>D</span>
-              <?php endif; ?>
-            </td>
-          </tr>
-        <?php endforeach; ?>
-        <?php if (!$rows): ?>
-          <tr><td colspan="5"><?= empty_state('No sale orders due within ' . $reminderDays . ' day(s)', 'fa-check-circle') ?></td></tr>
-        <?php endif; ?>
-        </tbody>
+        <tbody id="remTbody"><tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading&hellip;</div></td></tr></tbody>
       </table>
       </div>
+      <div id="remPager"></div>
     </div>
+<script>
+(function () {
+  var BASE = window.APP_BASE_URL || '';
+  var tbody = document.getElementById('remTbody');
+  var pager = ppClientPaginate(document.getElementById('remPager'), function (pageItems, start) { render(pageItems, start); }, { perPage: 20 });
+  var reminderDays = <?= (int)$reminderDays ?>;
+
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s === null || s === undefined) ? '' : String(s); return d.innerHTML; }
+  function fmtDate(d) {
+    if (!d) return '-';
+    var t = new Date(d);
+    if (isNaN(t.getTime())) return '-';
+    var months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
+  }
+  function statusBadge(daysLeft) {
+    if (daysLeft < 0) return '<span class="badge-pp badge-red">OVERDUE BY ' + Math.abs(daysLeft) + 'D</span>';
+    if (daysLeft === 0) return '<span class="badge-pp badge-amber">DUE TODAY</span>';
+    return '<span class="badge-pp badge-blue">DUE IN ' + daysLeft + 'D</span>';
+  }
+
+  function render(list, start) {
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No sale orders due within ' + reminderDays + ' day(s)</div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = '';
+    list.forEach(function (r) {
+      var view = BASE + '/pages/saleorderdetail.php?id=' + encodeURIComponent(r.soId);
+      var tr = document.createElement('tr');
+      tr.dataset.href = view;
+      tr.innerHTML =
+        '<td class="mono" style="font-weight:600"><a href="' + esc(view) + '" style="color:inherit;text-decoration:none">' + esc(r.soId) + '</a></td>' +
+        '<td>' + esc(r.customerName || '-') + '</td>' +
+        '<td>' + esc(r.item || '') + '</td>' +
+        '<td>' + esc(fmtDate(r.dueDate)) + '</td>' +
+        '<td>' + statusBadge(r.daysLeft) + '</td>';
+      tbody.appendChild(tr);
+    });
+  }
+
+  fetch(BASE + '/api/remindermaster.php', { credentials: 'same-origin' })
+    .then(function (r) { return r.json(); })
+    .then(function (data) {
+      reminderDays = data.reminderDays != null ? data.reminderDays : reminderDays;
+      document.getElementById('remDaysLabel').textContent = reminderDays;
+      pager.setData(data.rows || []);
+    })
+    .catch(function () { tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">Could not load reminders.</div></td></tr>'; });
+})();
+</script>
 <?php layout_end();

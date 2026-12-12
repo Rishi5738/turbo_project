@@ -19,6 +19,8 @@ $val = function (string $k, $def) use ($r) {
 };
 $highStored = $r && !empty($r['highStockLevel']) ? $r['highStockLevel'] : '';
 $currentUnit = (string)$val('unit', 'Kg');
+$unitOptions = stock_unit_options();
+if ($currentUnit !== '' && !in_array($currentUnit, $unitOptions, true)) $unitOptions[] = $currentUnit;
 
 layout_start('materialform');
 ?>
@@ -29,7 +31,7 @@ layout_start('materialform');
       <div id="matFormError" class="pp-flash pp-flash-error" style="display:none;animation:none"></div>
     <div class="row g-3">
       <div class="col-12"><label class="form-label">MATERIAL NAME *</label><input class="form-control" name="name" maxlength="150" value="<?= h($val('name', '')) ?>" placeholder="e.g. MS Round Bar 20mm" required></div>
-      <div class="col-4"><label class="form-label">UNIT *</label><input class="form-control" name="unit" maxlength="20" value="<?= h($currentUnit) ?>" placeholder="e.g. Kg, Nos, Litre" required></div>
+      <div class="col-4"><label class="form-label">UNIT *</label><select class="form-select" name="unit" <?= managed_select_attrs('materialUnits') ?>><?= options_html($unitOptions, $currentUnit) ?></select></div>
       <div class="col-4"><label class="form-label">CURRENT STOCK *</label><input type="number" step="any" class="form-control" name="currentStock" value="<?= h($val('currentStock', '')) ?>" placeholder="0"></div>
       <div class="col-4"><label class="form-label">LOW STOCK LEVEL *</label><input type="number" step="any" class="form-control" name="reorderLevel" value="<?= h($val('reorderLevel', '')) ?>" placeholder="0" title="Alert when stock falls at/below this level"></div>
       <input type="hidden" name="dailyAvg" value="<?= h($val('dailyAvg', 0) ?: 0) ?>">

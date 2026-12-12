@@ -213,17 +213,34 @@ layout_start('payments');
             <label class="form-label">SELECT OUTSTANDING AMOUNT *</label>
             <select class="form-select" id="amtDropdown">
 <?php
+// Grouped (not just listed flat) so "Total Customer Outstanding" / "Customer Opening Balance" read as
+// clearly separate from a specific pending invoice's own balance, instead of blending into one list -
+// bucketed by type rather than relying on array order, since 'total' and 'other_invoice' entries don't
+// actually arrive in that same grouped order (see the amounts-building loop above).
+$amountGroupLabels = ['invoice' => 'Invoice', 'other_invoice' => 'Invoice', 'opening' => 'Opening Balance', 'total' => 'Outstanding'];
 if ($activeItem && !empty($activeItem['amounts'])):
     $curAmt = (float)$f['amount'];
     $hasMatched = false;
-    foreach ($activeItem['amounts'] as $opt):
-        $isSel = false;
-        if ($opt['value'] !== 'custom' && abs((float)$opt['value'] - $curAmt) < 0.01 && !$hasMatched) {
-            $isSel = true;
-            $hasMatched = true;
-        }
+    $amountGroups = [];
+    foreach ($activeItem['amounts'] as $opt) {
+        $amountGroups[$amountGroupLabels[$opt['type']] ?? 'Other'][] = $opt;
+    }
+    foreach ($amountGroups as $groupLabel => $groupOpts):
 ?>
-              <option value="<?= h($opt['value']) ?>"<?= $isSel ? ' selected' : '' ?>><?= h($opt['label']) ?></option>
+              <optgroup label="<?= h($groupLabel) ?>">
+<?php
+        foreach ($groupOpts as $opt):
+            $isSel = false;
+            if ($opt['value'] !== 'custom' && abs((float)$opt['value'] - $curAmt) < 0.01 && !$hasMatched) {
+                $isSel = true;
+                $hasMatched = true;
+            }
+?>
+                <option value="<?= h($opt['value']) ?>"<?= $isSel ? ' selected' : '' ?>><?= h($opt['label']) ?></option>
+<?php
+        endforeach;
+?>
+              </optgroup>
 <?php
     endforeach;
 endif;
@@ -245,10 +262,10 @@ endif;
               <option value="5"></option>
               <option value="10"></option>
             </datalist>
-          </div>
-          <div class="col-md-6 col-12">
-            <label class="form-label">TDS AMOUNT (₹)</label>
-            <input type="text" class="form-control" id="payTdsAmount" readonly value="₹0">
+            <!-- TDS Amount is never its own field to fill in - it's always just TDS % of Amount,
+                 computed server-side too (billing_tds_amount()) - shown here as plain text, not a
+                 second input box, right under the percentage it's derived from. -->
+            <div class="mt-1" style="font-size:11.5px;color:var(--pp-stone-400)">TDS Amount: <span class="mono" id="payTdsAmount">₹0</span></div>
           </div>
           <div class="col-md-6 col-12">
             <label class="form-label">AMOUNT RECEIVED (₹)</label>
@@ -299,7 +316,15 @@ endif;
 
       function inrFmt(n) { return '₹' + (Number(n) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
 
+      // Whatever's actually picked in "Select Outstanding Amount" (a specific invoice's own balance,
+      // the customer's total outstanding, etc.) - not always the single largest figure across the
+      // whole item, which used to make "Invoice / Outstanding Amount" and "Balance Outstanding After
+      // This Receipt" show the same number regardless of which option was actually selected.
       function currentOutstanding() {
+        if (amtDropdown && amtDropdown.value !== '') {
+          var selected = parseFloat(amtDropdown.value);
+          if (!isNaN(selected)) return selected;
+        }
         var item = DATA_MAP[invSelect ? invSelect.value : ''];
         if (!item) return 0;
         return Math.max(item.invBalance || 0, item.custOutstanding || 0);
@@ -316,7 +341,7 @@ endif;
         var balanceAfter = Math.max(0, Math.round((outstanding - amt) * 100) / 100);
 
         invoiceAmountLbl.textContent = inrFmt(outstanding);
-        tdsAmountBox.value = inrFmt(tdsAmt);
+        tdsAmountBox.textContent = inrFmt(tdsAmt);
         receivedAmountBox.value = inrFmt(received);
         balanceAfterBox.value = inrFmt(balanceAfter);
       }
@@ -335,16 +360,32 @@ endif;
         var currentAmt = parseFloat(amtInput.value) || 0;
         var matchedOption = false;
 
+        // Same grouping the server-rendered dropdown uses (see paymentform.php's own $amountGroupLabels) -
+        // bucketed by type, not array order, so "Total Customer Outstanding" / "Customer Opening Balance"
+        // still read as clearly separate from a specific invoice's own balance after a live re-render.
+        var AMOUNT_GROUP_LABELS = { invoice: 'Invoice', other_invoice: 'Invoice', opening: 'Opening Balance', total: 'Outstanding' };
+        var groups = {};
+        var groupOrder = [];
         item.amounts.forEach(function (opt) {
-          var op = document.createElement('option');
-          op.value = opt.value;
-          op.textContent = opt.label;
-          if (Math.abs(parseFloat(opt.value) - currentAmt) < 0.01 && !matchedOption) {
-            op.selected = true;
-            op.defaultSelected = true;
-            matchedOption = true;
-          }
-          amtDropdown.appendChild(op);
+          var label = AMOUNT_GROUP_LABELS[opt.type] || 'Other';
+          if (!groups[label]) { groups[label] = []; groupOrder.push(label); }
+          groups[label].push(opt);
+        });
+        groupOrder.forEach(function (groupLabel) {
+          var og = document.createElement('optgroup');
+          og.label = groupLabel;
+          groups[groupLabel].forEach(function (opt) {
+            var op = document.createElement('option');
+            op.value = opt.value;
+            op.textContent = opt.label;
+            if (Math.abs(parseFloat(opt.value) - currentAmt) < 0.01 && !matchedOption) {
+              op.selected = true;
+              op.defaultSelected = true;
+              matchedOption = true;
+            }
+            og.appendChild(op);
+          });
+          amtDropdown.appendChild(og);
         });
 
         if (!matchedOption) {

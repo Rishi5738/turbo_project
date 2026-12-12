@@ -33,9 +33,11 @@ $form = [
     'destination' => $po['destination'] ?? '',
     'cgstRate' => $po && isset($po['cgstRate']) && $po['cgstRate'] !== '' ? ((float)$po['cgstRate'] == 0 ? '0' : purchasing_num((float)$po['cgstRate'])) : '',
     'sgstRate' => $po && isset($po['sgstRate']) && $po['sgstRate'] !== '' ? ((float)$po['sgstRate'] == 0 ? '0' : purchasing_num((float)$po['sgstRate'])) : '',
+    'advanceAmount' => $po && (float)($po['advanceAmount'] ?? 0) > 0 ? purchasing_num((float)$po['advanceAmount']) : '',
 ];
 
 $poReceived = $po ? purchasing_po_received_qty($po) : 0.0;
+$poReceivedUnit = $po ? (purchasing_po_unit($po) ?: 'Kg') : 'Kg';
 
 // Each item line has its own qty/rate (mirrors saleorderform.php's LINE ITEMS table). A legacy PO saved
 // before this field was per-line (flat item/qty/rate, or a comma-joined multi-item string) still opens
@@ -57,6 +59,8 @@ $initSgstRate = is_numeric($form['sgstRate']) ? (float)$form['sgstRate'] : 0.0;
 $initCgstAmt = round($initSubtotal * $initCgstRate / 100, 2);
 $initSgstAmt = round($initSubtotal * $initSgstRate / 100, 2);
 $initGrandTotal = round($initSubtotal + $initCgstAmt + $initSgstAmt, 2);
+$initAdvance = is_numeric($form['advanceAmount']) ? (float)$form['advanceAmount'] : 0.0;
+$initBalance = max(0.0, round($initGrandTotal - $initAdvance, 2));
 // GST (%) is a convenience field (shown per line item) that auto-splits into equal CGST/SGST; only
 // pre-fill it when the stored rates are actually an even split, otherwise leave it blank so an
 // asymmetric legacy PO still shows its real CGST/SGST values untouched.
@@ -200,7 +204,7 @@ layout_start('purchaseorders');
           </div>
           <button type="button" class="btn-soft" id="poAddLineBtn" style="margin-top:4px"><i class="fa-solid fa-plus me-1"></i>Add Item</button>
           <?php if ($poReceived > 0): ?>
-          <div style="font-size:11px;color:var(--pp-stone-500);margin-top:4px;">Already received: <b class="text-success"><?= h($poReceived) ?> Kg</b> (of total ordered quantity across all items)</div>
+          <div style="font-size:11px;color:var(--pp-stone-500);margin-top:4px;">Already received: <b class="text-success"><?= h($poReceived) ?> <?= h($poReceivedUnit) ?></b> (of total ordered quantity across all items)</div>
           <?php endif; ?>
         </div>
         <input type="hidden" name="poCgstRate" id="poCgstRate" value="<?= h($form['cgstRate']) ?>">
@@ -220,19 +224,28 @@ layout_start('purchaseorders');
             <div class="row g-3 align-items-center">
               <div class="col-6 col-md-3">
                 <div style="font-size:11px;font-weight:600;color:var(--pp-stone-500);text-transform:uppercase;">Taxable Subtotal</div>
-                <div id="poCalcSubtotal" style="font-size:16px;font-weight:600;color:var(--pp-stone-800);"><?= h(inr($initSubtotal)) ?></div>
+                <div id="poCalcSubtotal" style="font-size:16px;font-weight:600;color:#1C1917;"><?= h(inr($initSubtotal)) ?></div>
               </div>
               <div class="col-6 col-md-3">
                 <div style="font-size:11px;font-weight:600;color:var(--pp-stone-500);text-transform:uppercase;">CGST Amount (<span id="poCalcCgstPct"><?= h(purchasing_num($initCgstRate)) ?></span>%)</div>
-                <div id="poCalcCgstAmt" style="font-size:16px;font-weight:600;color:var(--pp-stone-800);"><?= h(inr($initCgstAmt)) ?></div>
+                <div id="poCalcCgstAmt" style="font-size:16px;font-weight:600;color:#1C1917;"><?= h(inr($initCgstAmt)) ?></div>
               </div>
               <div class="col-6 col-md-3">
                 <div style="font-size:11px;font-weight:600;color:var(--pp-stone-500);text-transform:uppercase;">SGST Amount (<span id="poCalcSgstPct"><?= h(purchasing_num($initSgstRate)) ?></span>%)</div>
-                <div id="poCalcSgstAmt" style="font-size:16px;font-weight:600;color:var(--pp-stone-800);"><?= h(inr($initSgstAmt)) ?></div>
+                <div id="poCalcSgstAmt" style="font-size:16px;font-weight:600;color:#1C1917;"><?= h(inr($initSgstAmt)) ?></div>
               </div>
               <div class="col-6 col-md-3">
                 <div style="font-size:11px;font-weight:700;color:var(--pp-green, #16a34a);text-transform:uppercase;">Final Grand Total</div>
                 <div id="poCalcGrandTotal" style="font-size:18px;font-weight:700;color:var(--pp-green, #16a34a);"><?= h(inr($initGrandTotal)) ?></div>
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label" for="poAdvanceAmount" style="font-size:11px;font-weight:600;color:var(--pp-stone-500);text-transform:uppercase;margin-bottom:2px">Advance Amount (₹)</label>
+                <input type="number" step="any" min="0" class="form-control" name="poAdvanceAmount" id="poAdvanceAmount" placeholder="0" autocomplete="off" value="<?= h($form['advanceAmount']) ?>">
+                <div id="poAdvanceErr" style="display:none;font-size:11px;color:var(--pp-red,#dc2626);margin-top:3px;"></div>
+              </div>
+              <div class="col-6 col-md-3">
+                <div style="font-size:11px;font-weight:700;color:var(--pp-red, #dc2626);text-transform:uppercase;">Balance Amount</div>
+                <div id="poCalcBalance" style="font-size:16px;font-weight:700;color:var(--pp-red, #dc2626);"><?= h(inr($initBalance)) ?></div>
               </div>
             </div>
           </div>
@@ -362,6 +375,9 @@ layout_start('purchaseorders');
       var sgstPctEl = document.getElementById('poCalcSgstPct');
       var sgstAmtEl = document.getElementById('poCalcSgstAmt');
       var grandTotalEl = document.getElementById('poCalcGrandTotal');
+      var advanceInput = document.getElementById('poAdvanceAmount');
+      var advanceErrEl = document.getElementById('poAdvanceErr');
+      var balanceEl = document.getElementById('poCalcBalance');
 
       function fmtInr(n) {
         n = Number(n) || 0;
@@ -571,7 +587,25 @@ layout_start('purchaseorders');
         if (sgstPctEl) sgstPctEl.textContent = sgstRate;
         if (sgstAmtEl) sgstAmtEl.textContent = fmtInr(sgstAmt);
         if (grandTotalEl) grandTotalEl.textContent = fmtInr(grandTotal);
+
+        // Advance Amount can never exceed the order's own Grand Total - flagged inline (never silently
+        // clamped, so a figure typed while the line items are still being edited isn't yanked out from
+        // under the user), same rule server-side validation re-checks on submit.
+        var advance = parseFloat(advanceInput && advanceInput.value) || 0;
+        if (balanceEl) balanceEl.textContent = fmtInr(Math.max(0, grandTotal - advance));
+        if (advanceInput && advanceErrEl) {
+          if (advance > grandTotal + 0.005) {
+            advanceErrEl.textContent = 'Advance Amount cannot exceed the Final Grand Total (' + fmtInr(grandTotal) + ').';
+            advanceErrEl.style.display = '';
+            advanceInput.classList.add('is-invalid');
+          } else {
+            advanceErrEl.style.display = 'none';
+            advanceInput.classList.remove('is-invalid');
+          }
+        }
       }
+
+      if (advanceInput) advanceInput.addEventListener('input', recalculate);
 
       addBtn.addEventListener('click', function () { addRow(); recalculate(); });
       tbody.addEventListener('click', function (e) {
@@ -727,6 +761,22 @@ layout_start('purchaseorders');
           }
           totalQty += parseInt(l.qty, 10);
         }
+        // Advance Amount can never exceed the order's own Grand Total - recomputed fresh from the
+        // just-collected line items rather than trusted from the summary card's own display text.
+        var checkSubtotal = 0, checkCgst = 0, checkSgst = 0;
+        lineItems.forEach(function (l) {
+          var lQty = parseFloat(l.qty) || 0, lRate = parseFloat(l.rate) || 0, lGst = parseFloat(l.gst) || 0;
+          var lTotal = lQty * lRate, halfGst = lGst / 2;
+          checkSubtotal += lTotal;
+          checkCgst += lTotal * halfGst / 100;
+          checkSgst += lTotal * halfGst / 100;
+        });
+        var checkGrandTotal = Math.round((checkSubtotal + checkCgst + checkSgst) * 100) / 100;
+        var advanceVal = parseFloat(advanceInput && advanceInput.value) || 0;
+        if (advanceVal > checkGrandTotal + 0.005) {
+          showError('Advance Amount cannot exceed the Final Grand Total (' + fmtInr(checkGrandTotal) + ').');
+          return;
+        }
         var seenMaterialIds = {};
         for (var dli = 0; dli < lineItems.length; dli++) {
           var dmid = lineItems[dli].materialId;
@@ -735,8 +785,9 @@ layout_start('purchaseorders');
           seenMaterialIds[dmid] = true;
         }
         var alreadyReceived = <?= json_encode($poReceived) ?>;
+        var alreadyReceivedUnit = <?= json_encode($poReceivedUnit) ?>;
         if (isEdit && alreadyReceived > 0 && totalQty < alreadyReceived) {
-          showError('Total ordered quantity cannot be reduced below already received quantity (' + alreadyReceived + ' Kg).');
+          showError('Total ordered quantity cannot be reduced below already received quantity (' + alreadyReceived + ' ' + alreadyReceivedUnit + ').');
           return;
         }
         if (!isEdit && expDate && expDate <= todayStr) {

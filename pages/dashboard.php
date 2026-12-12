@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/modules/core.php';
+require_once __DIR__ . '/../includes/modules/sales.php';
 require_login();
 
 $c = current_company();
@@ -11,7 +12,20 @@ $so = db_scoped('saleOrders'); // live, unfiltered — used only for the hero's 
 $soPeriod = core_dashboard_sale_orders($period);
 $lowStock = array_values(array_filter(db_scoped('rawMaterials'), fn($r) => (float)($r['currentStock'] ?? 0) <= (float)($r['reorderLevel'] ?? 0)));
 $customers = db_scoped('customers');
-$outstandingTotal = 0; foreach ($customers as $cu) $outstandingTotal += (float)($cu['outstanding'] ?? 0);
+// Matches the Outstanding page's grand total: invoice-based outstanding plus each customer's unbilled
+// Sale Order value (net of advances) - a customer's goods can be fully ordered and in production
+// without an invoice raised yet, and that pending value still belongs in the dashboard's headline figure.
+$soBalanceByCustomer = [];
+foreach (db_scoped('saleOrders') as $so_) {
+    $bal = sales_so_uninvoiced_balance($so_);
+    if ($bal <= 0.005) continue;
+    $cid = $so_['customerId'] ?? '';
+    if ($cid === '') continue;
+    $soBalanceByCustomer[$cid] = ($soBalanceByCustomer[$cid] ?? 0) + $bal;
+}
+foreach ($customers as &$cu_) $cu_['totalDue'] = round((float)($cu_['outstanding'] ?? 0) + ($soBalanceByCustomer[$cu_['id']] ?? 0), 2);
+unset($cu_);
+$outstandingTotal = 0; foreach ($customers as $cu) $outstandingTotal += (float)$cu['totalDue'];
 $scrapTotal = core_scrap_total($period);
 $att = core_dashboard_attendance($period);
 $activeUnits = $isForge ? count($jc) : count($pb);
@@ -19,9 +33,12 @@ $unitLabel = $isForge ? 'job cards' : 'production batches';
 $openSO = count(array_filter($so, fn($s) => ($s['status'] ?? '') === 'in-progress')); // live, for the hero badge
 $openSOPeriod = count(array_filter($soPeriod, fn($s) => ($s['status'] ?? '') === 'in-progress'));
 $completedPeriod = count($soPeriod) - $openSOPeriod;
+$allTimeMetrics = core_dashboard_metrics(['from' => '0000-01-01', 'to' => '9999-12-31', 'bucket' => 'day']); // all-time, for the hero's "good units produced" total
+$goodUnitsTotal = $allTimeMetrics['total'];
+$latestEntryDate = $allTimeMetrics['dates'] ? max($allTimeMetrics['dates']) : '';
 
-$withOutstanding = array_values(array_filter($customers, fn($x) => (float)($x['outstanding'] ?? 0) > 0));
-usort($withOutstanding, fn($a, $b) => $b['outstanding'] <=> $a['outstanding']);
+$withOutstanding = array_values(array_filter($customers, fn($x) => (float)($x['totalDue'] ?? 0) > 0));
+usort($withOutstanding, fn($a, $b) => $b['totalDue'] <=> $a['totalDue']);
 $reminderDays = (int)setting_get('soReminderDays', 15);
 $reminderOrderCount = core_so_reminder_count();
 $reminderRows = core_so_reminders_list(6);
@@ -41,52 +58,69 @@ layout_start('dashboard');
       </div>
       <form method="get" id="dashPeriodPickerForm" class="d-flex align-items-center gap-2">
         <input type="hidden" name="dashPeriod" value="<?= h($period['type']) ?>">
+        <label style="font-size:12.5px;font-weight:600;color:var(--pp-stone-500)">From</label>
         <?php if ($period['type'] === 'daily'): ?>
-          <input type="date" class="form-control form-control-sm" name="dashDate" value="<?= h($period['dateVal']) ?>" onchange="this.form.submit()" style="width:160px">
+          <input type="date" class="form-control form-control-sm" name="dashDateFrom" value="<?= h($period['dateFromVal']) ?>" onchange="this.form.submit()" style="width:160px">
         <?php elseif ($period['type'] === 'yearly'): ?>
-          <input type="number" class="form-control form-control-sm" name="dashYear" value="<?= h($period['yearVal']) ?>" min="2000" max="2100" onchange="this.form.submit()" style="width:110px">
+          <input type="date" data-cal-precision="year" class="form-control form-control-sm" name="dashYearFrom" value="<?= h($period['yearFromVal'] . '-01-01') ?>" onchange="this.form.submit()" style="width:120px">
         <?php else: ?>
-          <input type="month" class="form-control form-control-sm" name="dashMonth" value="<?= h($period['monthVal']) ?>" onchange="this.form.submit()" style="width:160px">
+          <input type="date" data-cal-precision="month" class="form-control form-control-sm" name="dashMonthFrom" value="<?= h($period['monthFromVal'] . '-01') ?>" onchange="this.form.submit()" style="width:160px">
+        <?php endif; ?>
+        <label style="font-size:12.5px;font-weight:600;color:var(--pp-stone-500)">To</label>
+        <?php if ($period['type'] === 'daily'): ?>
+          <input type="date" class="form-control form-control-sm" name="dashDateTo" value="<?= h($period['dateToVal']) ?>" onchange="this.form.submit()" style="width:160px">
+        <?php elseif ($period['type'] === 'yearly'): ?>
+          <input type="date" data-cal-precision="year" class="form-control form-control-sm" name="dashYearTo" value="<?= h($period['yearToVal'] . '-01-01') ?>" onchange="this.form.submit()" style="width:120px">
+        <?php else: ?>
+          <input type="date" data-cal-precision="month" class="form-control form-control-sm" name="dashMonthTo" value="<?= h($period['monthToVal'] . '-01') ?>" onchange="this.form.submit()" style="width:160px">
         <?php endif; ?>
       </form>
       <div style="margin-left:auto;font-size:12.5px;font-weight:600;color:var(--pp-stone-500)">Showing: <?= h($period['label']) ?></div>
     </div>
 
     <div class="dash-hero">
+      <div class="dash-hero-embers">
+        <span style="left:82%;animation-delay:0s"></span>
+        <span style="left:90%;animation-delay:1.2s"></span>
+        <span style="left:75%;animation-delay:2.4s"></span>
+        <span style="left:94%;animation-delay:3.6s"></span>
+      </div>
       <div class="dash-hero-row">
         <div>
-          <div class="eyebrow">GOOD UNITS PRODUCED &middot; <?= h(mb_strtoupper($period['label'])) ?></div>
-          <div class="num" id="dashTotal"><?= h(indian_number($m['total'], 0)) ?></div>
-          <?php $latestEntryFmt = $dates ? ($m['byMonth'] ? date('M Y', strtotime(end($dates) . '-01')) : fmt_date(end($dates))) : ''; ?>
-          <div class="num-label" id="dashTotalLabel">across <?= (int)$activeUnits ?> active <?= h($unitLabel) ?><?= $latestEntryFmt ? ' &middot; latest entry ' . h($latestEntryFmt) : '' ?></div>
+          <div class="eyebrow">Good Units Produced &middot; All Recorded Entries</div>
+          <div class="num" id="dashTotal"><?= h(indian_number($goodUnitsTotal, 0)) ?></div>
+          <div class="num-label" id="dashTotalLabel">across <?= (int)$activeUnits ?> active <?= h($unitLabel) ?><?= $latestEntryDate ? ' &middot; latest entry ' . h(fmt_date($latestEntryDate)) : '' ?></div>
         </div>
         <div class="meta">
           <div id="dashOpenSO"><b><?= $openSO ?></b> open sale orders</div>
-          <div id="dashLowStockMsg" style="margin-top:4px"><?php if ($lowStock): ?><span style="color:#fca5a5"><b><?= count($lowStock) ?></b> materials low on stock</span><?php else: ?>All materials above reorder level<?php endif; ?></div>
+          <div id="dashLowStockMsg"><a href="<?= h(url('inventory')) ?>" class="dash-hero-warn-link"><b><?= count($lowStock) ?></b> materials low on stock</a></div>
         </div>
       </div>
     </div>
 
     <div class="dash-stat-rail" id="dashStatRail">
-      <div class="item"><div class="lbl">Outstanding</div><div class="val" data-stat="outstandingTotal"><?= h(inr($outstandingTotal)) ?></div></div>
-      <div class="item <?= $lowStock ? 'warn' : '' ?>" data-stat-item="lowStock"><div class="lbl">Low Stock Items</div><div class="val" data-stat="lowStockCount"><?= count($lowStock) ?></div></div>
-      <a class="item <?= $reminderOrderCount ? 'warn' : '' ?>" href="<?= h(url('remindermaster')) ?>" style="text-decoration:none;color:inherit" data-stat-item="reminderOrders"><div class="lbl">Reminder Orders</div><div class="val" data-stat="reminderOrderCount"><?= $reminderOrderCount ?></div></a>
-      <div class="item"><div class="lbl">Scrap Logged <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="scrapTotal"><?= h(number_format($scrapTotal, 1, '.', '')) ?> Kg</div></div>
+      <div class="item" data-tone="blue"><div class="ico"><i class="fa-solid fa-chart-line"></i></div><div class="lbl">Outstanding</div><div class="val" data-stat="outstandingTotal"><?= h(inr($outstandingTotal)) ?></div></div>
+      <div class="item <?= $lowStock ? 'warn' : '' ?>" data-tone="orange" data-stat-item="lowStock"><div class="ico"><i class="fa-solid fa-boxes-stacked"></i></div><div class="lbl">Low Stock Items</div><div class="val" data-stat="lowStockCount"><?= count($lowStock) ?></div></div>
+      <a class="item <?= $reminderOrderCount ? 'warn' : '' ?>" href="<?= h(url('remindermaster')) ?>" style="text-decoration:none" data-tone="violet" data-stat-item="reminderOrders"><div class="ico"><i class="fa-solid fa-bell"></i></div><div class="lbl">Reminder Orders</div><div class="val" data-stat="reminderOrderCount"><?= $reminderOrderCount ?></div></a>
+      <div class="item" data-tone="teal"><div class="ico"><i class="fa-solid fa-recycle"></i></div><div class="lbl">Scrap Logged <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="scrapTotal"><?= h(number_format($scrapTotal, 1, '.', '')) ?> Kg</div></div>
       <?php if ($att['mode'] === 'daily'): ?>
-      <div class="item"><div class="lbl">Present <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="presentToday"><?= $att['present'] ?>/<?= $att['activeEmployees'] ?></div></div>
+      <div class="item" data-tone="amber"><div class="ico"><i class="fa-solid fa-calendar-check"></i></div><div class="lbl">Present <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="presentToday"><?= $att['present'] ?>/<?= $att['activeEmployees'] ?></div></div>
       <?php else: ?>
-      <div class="item"><div class="lbl">Attendance Rate <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="attendanceRate"><?= $att['ratePct'] ?>%</div></div>
+      <div class="item" data-tone="amber"><div class="ico"><i class="fa-solid fa-calendar-check"></i></div><div class="lbl">Attendance Rate <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="attendanceRate"><?= $att['ratePct'] ?>%</div></div>
       <?php endif; ?>
-      <div class="item"><div class="lbl">Sale Orders <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="saleOrderCount"><?= count($soPeriod) ?></div></div>
+      <div class="item" data-tone="pink"><div class="ico"><i class="fa-solid fa-cart-shopping"></i></div><div class="lbl">Sale Orders <span class="dash-sub"><?= h($period['label']) ?></span></div><div class="val" data-stat="saleOrderCount"><?= count($soPeriod) ?></div></div>
     </div>
 
-    <?php $trendLabels = $m['byMonth'] ? array_map(fn($d) => date('M Y', strtotime($d . '-01')), $dates) : array_map('fmt_date', $dates); ?>
+    <?php
+    $trend = core_dashboard_trend($period, $m['entries']);
+    $trendUnit = $period['type'] === 'yearly' ? 'year' : ($period['type'] === 'monthly' ? 'month' : 'day');
+    ?>
     <div class="row g-3 mb-1">
       <div class="col-lg-7">
-        <div class="chart-card">
-          <h6><i class="fa-solid fa-chart-line" style="color:var(--pp-orange)"></i> Production Trend <span class="dash-sub"><?= h($period['label']) ?></span></h6>
-          <div class="sub">Good units passed by <?= $m['byMonth'] ? 'month' : 'date' ?>, from recorded <?= $isForge ? 'Final Inspection' : 'Finishing' ?> entries</div>
-          <div class="chart-box" style="height:auto"><?= chart_line($trendLabels, ['Good Units' => array_values($m['daily'])], ['height' => 210, 'fill' => true]) ?></div>
+        <div class="chart-card dark-trend">
+          <h6><i class="fa-solid fa-chart-line" style="color:var(--pp-orange)"></i> Production Trend <span class="dash-sub">last 12 <?= h($trendUnit) ?>s</span></h6>
+          <div class="sub">Good units passed per <?= h($trendUnit) ?>, from recorded <?= $isForge ? 'Final Inspection' : 'Finishing' ?> entries</div>
+          <div class="chart-box" style="height:auto"><?= chart_trend_glow($trend['labels'], $trend['values'], ['height' => 210]) ?></div>
         </div>
       </div>
       <div class="col-lg-5">
@@ -102,16 +136,16 @@ layout_start('dashboard');
       <div class="col-lg-7">
         <div class="card-pp">
           <h6><i class="fa-solid fa-diagram-project"></i> <?= $isForge ? 'Job Card Progress' : 'Production Batch Progress' ?> <span class="dash-sub"><?= (int)$activeUnits ?> total<?php if ($isForge): ?> &middot; <a href="<?= h(url('jobcards')) ?>" style="color:var(--pp-orange-dark);text-decoration:none">View all</a><?php endif; ?></span></h6>
-          <div class="dash-scroll dash-scroll-lg" id="dashUnitsMini">
-          <?= $isForge ? core_jc_mini_list($jc) : core_pb_mini_list($pb) ?>
+          <div id="dashUnitsMini">
+          <?= $isForge ? core_jc_mini_list(array_slice($jc, 0, 5)) : core_pb_mini_list(array_slice($pb, 0, 5)) ?>
           </div>
         </div>
         <div class="card-pp">
-          <h6><i class="fa-solid fa-triangle-exclamation"></i> Low Stock Alerts</h6>
+          <h6><i class="fa-solid fa-triangle-exclamation"></i> Low Stock Alerts <?php if ($lowStock): ?><span class="dash-sub"><?= count($lowStock) ?> total &middot; <a href="<?= h(url('inventory')) ?>" style="color:var(--pp-orange-dark);text-decoration:none">View all</a></span><?php endif; ?></h6>
           <div id="dashLowStockTable">
           <?php if ($lowStock): ?>
           <table class="pp-table"><thead><tr><th>Material</th><th>Current Stock</th><th>Reorder Level</th><th>Daily Avg Use</th><th>Status</th></tr></thead>
-          <tbody><?php foreach ($lowStock as $r): $u = $r['unit'] ?? ''; ?><tr class="low-stock-row"><td><?= h($r['name'] ?? '') ?></td><td class="mono"><?= h(core_num($r['currentStock'] ?? 0)) ?> <?= h($u) ?></td><td class="mono"><?= h(core_num($r['reorderLevel'] ?? 0)) ?> <?= h($u) ?></td><td class="mono"><?= h(core_num($r['dailyAvg'] ?? 0)) ?> <?= h($u) ?>/day</td><td><span class="badge-pp badge-red">LOW STOCK</span></td></tr><?php endforeach; ?></tbody></table>
+          <tbody><?php foreach (array_slice($lowStock, 0, 5) as $r): $u = $r['unit'] ?? ''; ?><tr class="low-stock-row"><td><?= h($r['name'] ?? '') ?></td><td class="mono"><?= h(core_num($r['currentStock'] ?? 0)) ?> <?= h($u) ?></td><td class="mono"><?= h(core_num($r['reorderLevel'] ?? 0)) ?> <?= h($u) ?></td><td class="mono"><?= h(core_num($r['dailyAvg'] ?? 0)) ?> <?= h($u) ?>/day</td><td><span class="badge-pp badge-red">LOW STOCK</span></td></tr><?php endforeach; ?></tbody></table>
           <?php else: ?>
           <div class="empty-state"><i class="fa-solid fa-check-circle"></i>All materials above reorder level</div>
           <?php endif; ?>
@@ -142,21 +176,21 @@ layout_start('dashboard');
       </div>
       <div class="col-lg-5">
         <div class="card-pp">
-          <h6><i class="fa-solid fa-scale-unbalanced"></i> Top Outstanding Customers</h6>
+          <h6><i class="fa-solid fa-scale-unbalanced"></i> Top Outstanding Customers <?php if ($withOutstanding): ?><span class="dash-sub"><?= count($withOutstanding) ?> total &middot; <a href="<?= h(url('outstanding')) ?>" style="color:var(--pp-orange-dark);text-decoration:none">View all</a></span><?php endif; ?></h6>
           <div id="dashTopOutstanding">
-          <?php foreach ($withOutstanding as $cu): ?>
+          <?php foreach (array_slice($withOutstanding, 0, 5) as $cu): ?>
             <div class="d-flex justify-content-between align-items-center py-2" style="border-bottom:1px solid var(--pp-stone-100)">
               <div><div style="font-weight:700;font-size:12.8px"><?= h($cu['name'] ?? '') ?></div><div style="font-size:11px;color:var(--pp-stone-500)"><?= h($cu['gstin'] ?? '') ?></div></div>
-              <div style="font-weight:800;color:var(--pp-red)"><?= h(inr($cu['outstanding'])) ?></div>
+              <div style="font-weight:800;color:var(--pp-red)"><?= h(inr($cu['totalDue'])) ?></div>
             </div>
           <?php endforeach; if (!$withOutstanding): ?><div class="empty-state"><i class="fa-solid fa-check-circle"></i>No outstanding dues</div><?php endif; ?>
           </div>
         </div>
         <div class="card-pp">
           <?php if ($att['mode'] === 'daily'): ?>
-          <h6><i class="fa-solid fa-user-clock"></i> Attendance Snapshot <span class="dash-sub"><?= h($period['label']) ?> &middot; <?= $att['present'] ?>/<?= $att['activeEmployees'] ?> present</span></h6>
+          <h6><i class="fa-solid fa-user-clock"></i> Attendance Snapshot <span class="dash-sub"><?= h($period['label']) ?> &middot; <?= $att['present'] ?>/<?= $att['activeEmployees'] ?> present &middot; <a href="<?= h(url('attendance')) ?>" style="color:var(--pp-orange-dark);text-decoration:none">View all</a></span></h6>
           <div class="dash-scroll">
-          <?php $shown = 0; foreach ($att['list'] as $a): ?>
+          <?php $shown = 0; foreach (array_slice($att['list'], 0, 5) as $a): ?>
             <div class="d-flex justify-content-between align-items-center py-2" style="border-bottom:1px solid var(--pp-stone-100)">
               <div><div style="font-weight:700;font-size:12.8px"><?= h($a['name']) ?></div><div style="font-size:11px;color:var(--pp-stone-500)"><?= h($a['designation']) ?></div></div>
               <div><?php if ($a['status'] === 'present'): ?><span class="badge-pp badge-green">IN <?= h(($a['inTime'] ?? '') ?: '-') ?></span><?php else: ?><span class="badge-pp badge-red">ABSENT</span><?php endif; ?></div>
@@ -164,9 +198,9 @@ layout_start('dashboard');
           <?php $shown++; endforeach; if (!$shown): ?><div class="empty-state"><i class="fa-solid fa-user-clock"></i>No attendance marked for this day</div><?php endif; ?>
           </div>
           <?php else: ?>
-          <h6><i class="fa-solid fa-user-clock"></i> Attendance Summary <span class="dash-sub"><?= h($period['label']) ?> &middot; <?= $att['ratePct'] ?>% present</span></h6>
+          <h6><i class="fa-solid fa-user-clock"></i> Attendance Summary <span class="dash-sub"><?= h($period['label']) ?> &middot; <?= $att['ratePct'] ?>% present &middot; <a href="<?= h(url('attendance', ['tab' => 'summary'])) ?>" style="color:var(--pp-orange-dark);text-decoration:none">View all</a></span></h6>
           <div class="dash-scroll">
-          <?php foreach ($att['list'] as $a): ?>
+          <?php foreach (array_slice($att['list'], 0, 5) as $a): ?>
             <div class="d-flex justify-content-between align-items-center py-2" style="border-bottom:1px solid var(--pp-stone-100)">
               <div><div style="font-weight:700;font-size:12.8px"><?= h($a['name']) ?></div><div style="font-size:11px;color:var(--pp-stone-500)"><?= h($a['designation']) ?></div></div>
               <div style="font-weight:700"><?= $a['present'] ?>/<?= $a['marked'] ?> days present</div>
@@ -200,15 +234,31 @@ layout_start('dashboard');
   }
   function inr(n) { return '₹' + indianNumber(n, 0); }
 
-  function renderUnitsMini(list, isForge) {
+  function stageTrack(currentStage, stageNames) {
+    var html = '<div class="stage-track">';
+    stageNames.forEach(function (s, i) {
+      var done = i < currentStage;
+      var active = i === currentStage;
+      var rowCls = (i > 0 && i - 1 < currentStage ? ' line-l-done' : '') + (done ? ' line-r-done' : '');
+      var dotCls = done ? 'done' : (active ? 'active' : '');
+      var content = done ? '<i class="fa-solid fa-check"></i>' : (i + 1);
+      html += '<div class="stage-col"><div class="stage-dot-row' + rowCls + '"><div class="stage-dot ' + dotCls + '" title="' + esc(s) + '">' + content + '</div></div>'
+        + '<div class="stage-label">' + esc(s.split(' ')[0]) + '</div></div>';
+    });
+    return html + '</div>';
+  }
+
+  function renderUnitsMini(list, isForge, stageNames) {
     var el = document.getElementById('dashUnitsMini');
     if (!list.length) { el.innerHTML = '<div class="empty-state"><i class="fa-solid fa-inbox"></i>No ' + (isForge ? 'job cards' : 'production batches') + '</div>'; return; }
     var html = '';
-    list.forEach(function (u) {
+    list.slice(0, 5).forEach(function (u) {
       html += '<div class="mb-3 pb-3" style="border-bottom:1px solid var(--pp-stone-100)"><div class="d-flex justify-content-between mb-1">'
         + '<div><b style="font-size:12.8px">' + esc(u.id) + '</b> <span style="color:var(--pp-stone-500);font-size:12px">— ' + esc(u.item) + (isForge ? ' (' + esc(u.qty) + ' pcs)' : '') + '</span></div>'
         + (isForge ? '<span class="badge-pp badge-orange">' + esc(u.currentStageName) + '</span>' : '<span class="badge-pp badge-blue">' + esc(indianNumber(u.produced)) + '/' + esc(u.qty) + ' pcs</span>')
-        + '</div><div class="progress" style="height:7px;border-radius:6px;background:var(--pp-stone-100)"><div class="progress-bar" style="width:' + u.pct + '%;background:var(--pp-orange)"></div></div></div>';
+        + '</div>'
+        + (isForge ? stageTrack(u.currentStage, stageNames) : '<div class="progress" style="height:7px;border-radius:6px;background:var(--pp-stone-100)"><div class="progress-bar" style="width:' + u.pct + '%;background:var(--pp-orange)"></div></div>')
+        + '</div>';
     });
     el.innerHTML = html;
   }
@@ -217,7 +267,7 @@ layout_start('dashboard');
     var el = document.getElementById('dashLowStockTable');
     if (!rows.length) { el.innerHTML = '<div class="empty-state"><i class="fa-solid fa-check-circle"></i>All materials above reorder level</div>'; return; }
     var html = '<table class="pp-table"><thead><tr><th>Material</th><th>Current Stock</th><th>Reorder Level</th><th>Daily Avg Use</th><th>Status</th></tr></thead><tbody>';
-    rows.forEach(function (r) {
+    rows.slice(0, 5).forEach(function (r) {
       html += '<tr class="low-stock-row"><td>' + esc(r.name) + '</td><td class="mono">' + esc(r.currentStock) + ' ' + esc(r.unit) + '</td>'
         + '<td class="mono">' + esc(r.reorderLevel) + ' ' + esc(r.unit) + '</td><td class="mono">' + esc(r.dailyAvg) + ' ' + esc(r.unit) + '/day</td>'
         + '<td><span class="badge-pp badge-red">LOW STOCK</span></td></tr>';
@@ -249,7 +299,7 @@ layout_start('dashboard');
     var el = document.getElementById('dashTopOutstanding');
     if (!list.length) { el.innerHTML = '<div class="empty-state"><i class="fa-solid fa-check-circle"></i>No outstanding dues</div>'; return; }
     var html = '';
-    list.forEach(function (cu) {
+    list.slice(0, 5).forEach(function (cu) {
       html += '<div class="d-flex justify-content-between align-items-center py-2" style="border-bottom:1px solid var(--pp-stone-100)">'
         + '<div><div style="font-weight:700;font-size:12.8px">' + esc(cu.name) + '</div><div style="font-size:11px;color:var(--pp-stone-500)">' + esc(cu.gstin) + '</div></div>'
         + '<div style="font-weight:800;color:var(--pp-red)">' + esc(inr(cu.outstanding)) + '</div></div>';
@@ -258,7 +308,7 @@ layout_start('dashboard');
   }
 
   function refresh() {
-    // Forward the current Daily/Monthly/Yearly filter (dashPeriod/dashDate/dashMonth/dashYear)
+    // Forward the current Daily/Monthly/Yearly filter (dashPeriod + its From/To params)
     // so the 30s refresh keeps showing the same period the page was loaded/filtered with.
     fetch(BASE + '/api/dashboard.php' + window.location.search, { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
@@ -268,7 +318,7 @@ layout_start('dashboard');
         document.getElementById('dashTotalLabel').textContent = 'across ' + data.hero.activeUnits + ' active ' + data.hero.unitLabel + (data.hero.latestEntryDate ? ' · latest entry ' + data.hero.latestEntryDate : '');
         document.getElementById('dashOpenSO').innerHTML = '<b>' + data.hero.openSO + '</b> open sale orders';
         document.getElementById('dashLowStockMsg').innerHTML = data.hero.lowStockCount
-          ? '<span style="color:#fca5a5"><b>' + data.hero.lowStockCount + '</b> materials low on stock</span>'
+          ? '<a href="' + BASE + '/pages/inventory.php" class="dash-hero-warn-link"><b>' + data.hero.lowStockCount + '</b> materials low on stock</a>'
           : 'All materials above reorder level';
 
         var rail = document.getElementById('dashStatRail');
@@ -284,7 +334,7 @@ layout_start('dashboard');
         if (rateEl) rateEl.textContent = data.statRail.attendanceRatePct + '%';
         rail.querySelector('[data-stat="saleOrderCount"]').textContent = data.statRail.saleOrderCount;
 
-        renderUnitsMini(data.unitsMini, data.company.isForge);
+        renderUnitsMini(data.unitsMini, data.company.isForge, data.stageNames);
         renderLowStock(data.lowStock);
         renderReminders(data.reminders, data.statRail.reminderOrderCount);
         renderTopOutstanding(data.topOutstanding);

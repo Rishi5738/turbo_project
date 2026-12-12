@@ -142,69 +142,85 @@ if (get('export') === 'custbill') {
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
 <style>
   *{box-sizing:border-box;margin:0;padding:0;}
-  body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1a1a2e;background:#f3f4f8;min-height:100vh;-webkit-font-smoothing:antialiased;}
+  body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#1C1917;background:#F5F5F4;min-height:100vh;-webkit-font-smoothing:antialiased;}
   /* ── Topbar ── */
-  .topbar{height:58px;padding:0 32px;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;gap:0;background:#fff;position:sticky;top:0;z-index:20;box-shadow:0 1px 4px rgba(0,0,0,.06);}
-  .topbar-back{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1.5px solid #d1d5db;border-radius:8px;color:#374151;text-decoration:none;font-size:12px;font-weight:600;transition:all .15s;white-space:nowrap;}
-  .topbar-back:hover{background:#fff5f5;border-color:#c0392b;color:#c0392b;}
-  .topbar-divider{width:1px;height:24px;background:#e5e7eb;margin:0 20px;}
-  .topbar-icon{width:32px;height:32px;background:linear-gradient(135deg,#c0392b,#e74c3c);border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;margin-right:10px;flex-shrink:0;box-shadow:0 2px 6px rgba(192,57,43,.3);}
+  .topbar{height:58px;padding:0 32px;border-bottom:1px solid #E7E5E4;display:flex;align-items:center;gap:0;background:#FFFFFF;position:sticky;top:0;z-index:20;box-shadow:0 2px 10px rgba(0,0,0,.05);}
+  .topbar-back{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1.5px solid #D6D3D1;border-radius:8px;color:#1C1917;text-decoration:none;font-size:12px;font-weight:600;transition:all .15s;white-space:nowrap;}
+  .topbar-back:hover{background:rgba(255,106,0,.1);border-color:#FF6A00;color:#C2410C;}
+  .topbar-divider{width:1px;height:24px;background:#E7E5E4;margin:0 20px;}
+  .topbar-icon{width:32px;height:32px;background:linear-gradient(135deg,#FF6A00,#FF8C24);border-radius:8px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;margin-right:10px;flex-shrink:0;box-shadow:0 2px 6px rgba(255,106,0,.3);}
   .topbar-info{display:flex;flex-direction:column;}
-  .topbar-title{font-size:14.5px;font-weight:700;color:#111;line-height:1.2;}
-  .topbar-sub{font-size:11.5px;color:#4b5563;line-height:1.3;margin-top:2px;font-weight:500;}
-  .topbar-company{margin-left:auto;font-size:12px;font-weight:600;color:#374151;background:#f9fafb;border:1px solid #d1d5db;border-radius:6px;padding:4px 10px;white-space:nowrap;}
+  .topbar-title{font-size:14.5px;font-weight:700;color:#1C1917;line-height:1.2;}
+  .topbar-sub{font-size:11.5px;color:#78716C;line-height:1.3;margin-top:2px;font-weight:500;}
+  .topbar-company{margin-left:auto;font-size:12px;font-weight:600;color:#1C1917;background:#F5F5F4;border:1px solid #D6D3D1;border-radius:6px;padding:4px 10px;white-space:nowrap;}
   /* ── Page body ── */
   .page-body{padding:20px 24px;max-width:1400px;margin:0 auto;}
   /* ── Summary strip ── */
   .summary-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px;}
-  .summary-card{background:#fff;border-radius:10px;padding:14px 18px;border:1.5px solid #e5e7eb;display:flex;align-items:center;gap:12px;box-shadow:0 1px 3px rgba(0,0,0,.04);}
+  .summary-card{background:linear-gradient(145deg,#FFFFFF 0%,#F3F1EE 100%);border-radius:10px;padding:14px 18px;border:1.5px solid #F1E4D8;display:flex;align-items:center;gap:12px;box-shadow:0 1px 3px rgba(0,0,0,.06);}
   .summary-card-icon{width:40px;height:40px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;}
-  .sc-blue .summary-card-icon{background:#eff6ff;color:#2563eb;}
-  .sc-green .summary-card-icon{background:#f0fdf4;color:#16a34a;}
-  .sc-amber .summary-card-icon{background:#fffbeb;color:#d97706;}
-  .sc-red .summary-card-icon{background:#fef2f2;color:#dc2626;}
-  .summary-card-lbl{font-size:10.5px;color:#475569;text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px;font-weight:700;}
-  .summary-card-val{font-size:19px;font-weight:800;color:#0f172a;line-height:1;letter-spacing:-.3px;font-variant-numeric:tabular-nums;}
+  .sc-blue .summary-card-icon{background:rgba(59,130,246,.14);color:#2563EB;}
+  .sc-green .summary-card-icon{background:rgba(34,197,94,.14);color:#15803D;}
+  .sc-amber .summary-card-icon{background:rgba(245,158,11,.16);color:#B45309;}
+  .sc-red .summary-card-icon{background:rgba(239,68,68,.14);color:#B91C1C;}
+  .summary-card-lbl{font-size:10.5px;color:#78716C;text-transform:uppercase;letter-spacing:.05em;margin-bottom:3px;font-weight:700;}
+  .summary-card-val{font-size:19px;font-weight:800;color:#1C1917;line-height:1;letter-spacing:-.3px;font-variant-numeric:tabular-nums;}
   /* ── Toolbar row ── */
   .toolbar-row{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:10px;}
-  .section-title{font-size:14.5px;font-weight:800;color:#0f172a;display:flex;align-items:center;gap:8px;}
-  .count-pill{background:#f1f5f9;color:#334155;border-radius:99px;padding:2px 10px;font-size:11px;font-weight:700;border:1px solid #cbd5e1;}
+  .section-title{font-size:14.5px;font-weight:800;color:#1C1917;display:flex;align-items:center;gap:8px;}
+  .count-pill{background:#F5F5F4;color:#78716C;border-radius:99px;padding:2px 10px;font-size:11px;font-weight:700;border:1px solid #D6D3D1;}
   /* ── Search ── */
   .search-wrap{position:relative;flex:1;max-width:320px;}
-  .search-wrap i{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#6b7280;font-size:13px;pointer-events:none;}
-  .search-box{width:100%;padding:7px 10px 7px 32px;border:1.5px solid #d1d5db;border-radius:8px;font-size:12px;font-family:inherit;outline:none;background:#fff;transition:border-color .15s,box-shadow .15s;color:#111827;font-weight:500;}
-  .search-box:focus{border-color:#c0392b;box-shadow:0 0 0 3px rgba(192,57,43,.12);}
-  .search-box::placeholder{color:#6b7280;opacity:1;}
-  /* ── Grid ── */
-  .cust-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px;}
-  /* ── Customer Card ── */
-  .cust-card{background:#fff;border:1.5px solid #e5e7eb;border-radius:12px;padding:0;text-decoration:none;color:#1a1a2e;display:flex;flex-direction:column;overflow:hidden;transition:border-color .2s,box-shadow .2s,transform .15s;box-shadow:0 1px 3px rgba(0,0,0,.04);}
-  .cust-card:hover{border-color:#e05046;box-shadow:0 8px 24px rgba(192,57,43,.13);transform:translateY(-2px);}
-  .card-accent{height:3px;background:linear-gradient(90deg,#c0392b,#e74c3c);}
-  .card-accent.paid{background:linear-gradient(90deg,#16a34a,#22c55e);}
-  .card-inner{padding:14px 16px;display:flex;flex-direction:column;gap:12px;flex:1;}
-  .card-hd{display:flex;align-items:flex-start;gap:10px;}
-  .card-avatar{width:40px;height:40px;border-radius:9px;background:#fde8e6;color:#c0392b;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;flex-shrink:0;letter-spacing:-.5px;}
-  .card-avatar.paid{background:#dcfce7;color:#16a34a;}
-  .card-name-wrap{flex:1;min-width:0}
-  .card-name{font-weight:800;font-size:13.5px;line-height:1.3;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .card-gstin{font-size:11px;color:#475569;margin-top:2px;font-family:monospace;font-weight:600;letter-spacing:.3px;}
-  .card-city{font-size:11.5px;color:#475569;margin-top:2px;display:flex;align-items:center;gap:4px;font-weight:500;}
-  .card-stats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;}
-  .stat{background:#f8fafc;border-radius:7px;padding:7px 8px;border:1px solid #e2e8f0;}
-  .stat-lbl{font-size:9.5px;text-transform:uppercase;letter-spacing:.05em;color:#475569;margin-bottom:3px;font-weight:700;}
-  .stat-val{font-size:13px;font-weight:800;color:#0f172a;line-height:1;letter-spacing:-.2px;font-variant-numeric:tabular-nums;}
-  .stat-val.red{color:#dc2626;}
-  .stat-val.green{color:#16a34a;}
-  .card-ft{display:flex;align-items:center;justify-content:space-between;padding-top:10px;border-top:1px solid #e2e8f0;}
-  .inv-badge{display:inline-flex;align-items:center;gap:5px;background:#fef2f2;color:#c0392b;border-radius:99px;padding:3px 9px;font-size:11px;font-weight:700;border:1px solid #fecaca;}
-  .inv-badge.paid-badge{background:#f0fdf4;color:#16a34a;border-color:#bbf7d0;}
-  .view-btn{display:inline-flex;align-items:center;gap:5px;background:#c0392b;color:#fff;border-radius:7px;padding:6px 12px;font-size:11.5px;font-weight:700;transition:background .15s;letter-spacing:.1px;box-shadow:0 1px 3px rgba(192,57,43,.3);}
-  .cust-card:hover .view-btn{background:#a93226;box-shadow:0 2px 6px rgba(192,57,43,.4);}
-  .empty{grid-column:1/-1;text-align:center;padding:50px 20px;color:#94a3b8;}
-  .empty i{font-size:36px;display:block;margin-bottom:12px;color:#cbd5e1;}
-  .empty p{font-size:13.5px;color:#475569;font-weight:600;}
-  @media print{body{display:none}}
+  .search-wrap i{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:#A8A29E;font-size:13px;pointer-events:none;}
+  .search-box{width:100%;padding:7px 10px 7px 32px;border:1.5px solid #D6D3D1;border-radius:8px;font-size:12px;font-family:inherit;outline:none;background:#FFFFFF;transition:border-color .15s,box-shadow .15s;color:#1C1917;font-weight:500;}
+  .search-box:focus{border-color:#FF6A00;box-shadow:0 0 0 3px rgba(255,106,0,.14);}
+  .search-box::placeholder{color:#A8A29E;opacity:1;}
+  .print-table-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border:1.5px solid #D6D3D1;border-radius:8px;background:#FFFFFF;color:#1C1917;font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;transition:all .15s;white-space:nowrap;}
+  .print-table-btn:hover{background:#F5F5F4;border-color:#FF6A00;color:#C2410C;}
+  /* ── Customer table ── */
+  .cust-table-wrap{background:linear-gradient(145deg,#FFFFFF 0%,#F3F1EE 100%);border:1.5px solid #F1E4D8;border-radius:12px;overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.06);}
+  .cust-table{width:100%;border-collapse:collapse;}
+  .cust-table thead th{background:#101010;color:#FFFFFF;text-transform:uppercase;letter-spacing:.05em;font-size:10px;font-weight:700;padding:10px 14px;text-align:left;border-bottom:1.5px solid #303030;white-space:nowrap;}
+  .cust-table tbody tr{border-bottom:1px solid #F1E4D8;transition:background .15s;cursor:pointer;}
+  .cust-table tbody tr:last-child{border-bottom:none;}
+  .cust-table tbody tr:hover{background:#FAF7F3;}
+  .cust-table tbody td{padding:11px 14px;vertical-align:middle;font-size:12.5px;color:#1C1917;}
+  .row-cust{display:flex;align-items:center;gap:10px;}
+  .row-avatar{width:34px;height:34px;border-radius:8px;background:rgba(255,106,0,.14);color:#C2410C;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;flex-shrink:0;letter-spacing:-.5px;}
+  .row-avatar.paid{background:rgba(34,197,94,.14);color:#15803D;}
+  .row-name{font-weight:800;font-size:12.8px;color:#1C1917;line-height:1.3;}
+  .row-meta{font-size:10.5px;color:#78716C;margin-top:1px;font-weight:500;}
+  .row-meta .mono{font-family:monospace;letter-spacing:.3px;}
+  .cust-table td.mono{font-family:monospace;font-variant-numeric:tabular-nums;letter-spacing:.2px;}
+  .cust-table td.red{color:#B91C1C;font-weight:800;}
+  .cust-table td.green{color:#15803D;font-weight:800;}
+  .inv-badge{display:inline-flex;align-items:center;gap:5px;background:rgba(255,106,0,.12);color:#C2410C;border-radius:99px;padding:3px 9px;font-size:11px;font-weight:700;border:1px solid rgba(255,106,0,.3);white-space:nowrap;}
+  .inv-badge.paid-badge{background:rgba(34,197,94,.14);color:#15803D;border-color:rgba(34,197,94,.35);}
+  .view-btn{display:inline-flex;align-items:center;gap:5px;background:linear-gradient(135deg,#FF6A00 0%,#FF8C24 100%);color:#fff;border-radius:7px;padding:6px 12px;font-size:11.5px;font-weight:700;transition:background .15s;letter-spacing:.1px;box-shadow:0 1px 3px rgba(255,106,0,.3);text-decoration:none;white-space:nowrap;}
+  .cust-table tbody tr:hover .view-btn{box-shadow:0 2px 6px rgba(255,106,0,.4);}
+  .empty{text-align:center;padding:50px 20px;color:#78716C;}
+  .empty i{font-size:36px;display:block;margin-bottom:12px;color:#D6D3D1;}
+  .empty p{font-size:13.5px;color:#78716C;font-weight:600;}
+  /* Print: a clean customer-summary sheet - no topbar chrome/search/action buttons, table borders
+     restored to plain black-on-white so it reads well on paper regardless of screen colors. */
+  @media print{
+    body{background:#fff;}
+    .topbar-back,.topbar-company,.search-wrap,.print-table-btn,.view-btn,.action-cell{display:none !important;}
+    .topbar{box-shadow:none;position:static;}
+    .page-body{padding:0;max-width:100%;}
+    .summary-card,.cust-table-wrap{box-shadow:none;border-color:#000;}
+    .cust-table thead th{background:#000 !important;color:#fff !important;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+    .cust-table tbody tr{cursor:default;}
+    .cust-table tbody tr:hover{background:transparent;}
+  }
+  @media screen and (max-width:760px){
+    .cust-table thead{display:none;}
+    .cust-table,.cust-table tbody,.cust-table tr,.cust-table td{display:block;width:100%;}
+    .cust-table tbody tr{padding:12px 14px;}
+    .cust-table td{padding:4px 0;}
+    .cust-table td[data-lbl]::before{content:attr(data-lbl);display:block;font-size:9.5px;text-transform:uppercase;letter-spacing:.05em;color:#78716C;font-weight:700;margin-bottom:2px;}
+    .cust-table td.action-cell{margin-top:8px;}
+  }
 </style></head>
 <body>
   <div class="topbar">
@@ -246,14 +262,14 @@ if (get('export') === 'custbill') {
         <div class="summary-card-icon"><i class="fa-solid fa-circle-check"></i></div>
         <div class="summary-card-info">
           <div class="summary-card-lbl">Total Received</div>
-          <div class="summary-card-val" style="color:#d97706">₹<?= h(indian_number($grandAllPaid)) ?></div>
+          <div class="summary-card-val" style="color:#FBBF24">₹<?= h(indian_number($grandAllPaid)) ?></div>
         </div>
       </div>
       <div class="summary-card sc-red">
         <div class="summary-card-icon"><i class="fa-solid fa-clock-rotate-left"></i></div>
         <div class="summary-card-info">
           <div class="summary-card-lbl">Balance Due</div>
-          <div class="summary-card-val" style="color:<?= $grandAllBal > 0 ? '#dc2626' : '#16a34a' ?>">₹<?= h(indian_number($grandAllBal)) ?></div>
+          <div class="summary-card-val" style="color:<?= $grandAllBal > 0 ? '#F87171' : '#4ADE80' ?>">₹<?= h(indian_number($grandAllBal)) ?></div>
         </div>
       </div>
     </div>
@@ -261,58 +277,60 @@ if (get('export') === 'custbill') {
     <!-- Toolbar row -->
     <div class="toolbar-row">
       <div class="section-title">
-        <i class="fa-solid fa-address-card" style="color:#c0392b;font-size:15px"></i>
+        <i class="fa-solid fa-address-card" style="color:#FF6A00;font-size:15px"></i>
         Customers
         <span class="count-pill" id="custCount"><?= $totalCusts ?></span>
       </div>
-      <div class="search-wrap">
-        <i class="fa-solid fa-magnifying-glass"></i>
-        <input type="text" class="search-box" id="custSearch" placeholder="Search by customer name…" autocomplete="off">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="search-wrap">
+          <i class="fa-solid fa-magnifying-glass"></i>
+          <input type="text" class="search-box" id="custSearch" placeholder="Search by customer name…" autocomplete="off">
+        </div>
+        <button type="button" class="print-table-btn" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
       </div>
     </div>
 
-    <!-- Customer grid -->
-    <div class="cust-grid" id="custGrid">
-      <?php foreach ($custWithInv as $c):
-        $cid = $c['id'];
-        $stats = $custStats[$cid];
-        $balance = $stats['payable'] - $stats['paid'];
-        $isPaid = $balance <= 0;
-        $billUrl = self_url(['export' => 'custbill', 'custId' => $cid]);
-        $initials = strtoupper(substr(trim($c['name'] ?? 'C'), 0, 1));
-      ?>
-      <a class="cust-card" href="<?= h($billUrl) ?>" data-name="<?= h(strtolower($c['name'] ?? '')) ?>">
-        <div class="card-accent<?= $isPaid ? ' paid' : '' ?>"></div>
-        <div class="card-inner">
-          <div class="card-hd">
-            <div class="card-avatar<?= $isPaid ? ' paid' : '' ?>"><?= h($initials) ?></div>
-            <div class="card-name-wrap">
-              <div class="card-name"><?= h($c['name'] ?? '-') ?></div>
-              <?php if (!empty($c['gstin'])): ?><div class="card-gstin"><?= h($c['gstin']) ?></div><?php endif; ?>
-              <?php if (!empty($c['city'])): ?><div class="card-city"><i class="fa-solid fa-location-dot" style="font-size:10px;color:#ccc"></i> <?= h($c['city']) ?></div><?php endif; ?>
-            </div>
-          </div>
-          <div class="card-stats">
-            <div class="stat">
-              <div class="stat-lbl">Invoices</div>
-              <div class="stat-val"><?= $stats['count'] ?></div>
-            </div>
-            <div class="stat">
-              <div class="stat-lbl">Total Billed</div>
-              <div class="stat-val">₹<?= h(indian_number($stats['total'])) ?></div>
-            </div>
-            <div class="stat">
-              <div class="stat-lbl">Balance Due</div>
-              <div class="stat-val <?= $isPaid ? 'green' : 'red' ?>">₹<?= h(indian_number($balance)) ?></div>
-            </div>
-          </div>
-          <div class="card-ft">
-            <span class="inv-badge<?= $isPaid ? ' paid-badge' : '' ?>"><i class="fa-solid fa-file-invoice"></i> <?= $stats['count'] ?> invoice<?= $stats['count'] !== 1 ? 's' : '' ?></span>
-            <span class="view-btn"><i class="fa-solid fa-print"></i> View &amp; Print</span>
-          </div>
-        </div>
-      </a>
-      <?php endforeach; ?>
+    <!-- Customer table -->
+    <div class="cust-table-wrap">
+      <table class="cust-table" id="custTable">
+        <thead><tr>
+          <th>Customer</th><th>Invoices</th><th>Total Billed</th><th>Balance Due</th><th class="action-cell"></th>
+        </tr></thead>
+        <tbody id="custTableBody">
+        <?php foreach ($custWithInv as $c):
+            $cid = $c['id'];
+            $stats = $custStats[$cid];
+            $balance = $stats['payable'] - $stats['paid'];
+            $isPaid = $balance <= 0;
+            $billUrl = self_url(['export' => 'custbill', 'custId' => $cid]);
+            $initials = strtoupper(substr(trim($c['name'] ?? 'C'), 0, 1));
+        ?>
+          <tr data-name="<?= h(strtolower($c['name'] ?? '')) ?>" onclick="window.location.href='<?= h($billUrl) ?>'">
+            <td data-lbl="Customer">
+              <div class="row-cust">
+                <div class="row-avatar<?= $isPaid ? ' paid' : '' ?>"><?= h($initials) ?></div>
+                <div>
+                  <div class="row-name"><?= h($c['name'] ?? '-') ?></div>
+                  <?php if (!empty($c['gstin']) || !empty($c['city'])): ?>
+                  <div class="row-meta">
+                    <?php if (!empty($c['gstin'])): ?><span class="mono"><?= h($c['gstin']) ?></span><?php endif; ?>
+                    <?php if (!empty($c['gstin']) && !empty($c['city'])): ?> &middot; <?php endif; ?>
+                    <?php if (!empty($c['city'])): ?><i class="fa-solid fa-location-dot" style="font-size:9px"></i> <?= h($c['city']) ?><?php endif; ?>
+                  </div>
+                  <?php endif; ?>
+                </div>
+              </div>
+            </td>
+            <td data-lbl="Invoices"><span class="inv-badge<?= $isPaid ? ' paid-badge' : '' ?>"><i class="fa-solid fa-file-invoice"></i> <?= $stats['count'] ?> invoice<?= $stats['count'] !== 1 ? 's' : '' ?></span></td>
+            <td data-lbl="Total Billed" class="mono">₹<?= h(indian_number($stats['total'])) ?></td>
+            <td data-lbl="Balance Due" class="mono <?= $isPaid ? 'green' : 'red' ?>">₹<?= h(indian_number($balance)) ?></td>
+            <td class="action-cell" style="text-align:right" onclick="event.stopPropagation()">
+              <a class="view-btn" href="<?= h($billUrl) ?>"><i class="fa-solid fa-print"></i> View &amp; Print</a>
+            </td>
+          </tr>
+        <?php endforeach; ?>
+        </tbody>
+      </table>
       <?php if (!$custWithInv): ?>
       <div class="empty">
         <i class="fa-solid fa-users-slash"></i>
@@ -323,14 +341,14 @@ if (get('export') === 'custbill') {
   </div>
 
   <script>
-    var allCards = document.querySelectorAll('.cust-card');
+    var allRows = document.querySelectorAll('#custTableBody tr');
     var countEl = document.getElementById('custCount');
     document.getElementById('custSearch').addEventListener('input', function() {
       var q = this.value.toLowerCase().trim();
       var vis = 0;
-      allCards.forEach(function(card) {
-        var show = !q || card.dataset.name.includes(q);
-        card.style.display = show ? '' : 'none';
+      allRows.forEach(function(row) {
+        var show = !q || row.dataset.name.includes(q);
+        row.style.display = show ? '' : 'none';
         if (show) vis++;
       });
       countEl.textContent = vis;

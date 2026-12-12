@@ -139,7 +139,7 @@ layout_start('saleorders');
     </div>
     <div class="card-pp card-flush">
       <h6 style="padding:16px 20px 0"><i class="fa-solid fa-list"></i> Line Items</h6>
-      <table class="pp-table"><thead><tr><th>Item</th><th>HSN</th><th>Revision No.</th><th>Drawing No.</th><th style="text-align:right">Qty / Unit</th><th style="text-align:right">Rate</th><th style="text-align:right">GST %</th><th style="text-align:right">GST Amt</th><th style="text-align:right">Amount</th></tr></thead><tbody>
+      <table class="pp-table"><thead><tr><th>Item</th><th>HSN</th><th>Revision No.</th><th>Drawing No.</th><th>Client PO No.</th><th style="text-align:right">Qty / Unit</th><th style="text-align:right">Rate</th><th style="text-align:right">GST %</th><th style="text-align:right">GST Amt</th><th style="text-align:right">Amount</th></tr></thead><tbody>
         <?php $soLineItemsTotal = 0.0; foreach ($soLines as $l):
             if (($l['type'] ?? 'company') === 'customer') continue; // Customer-type (job-work material supply) lines aren't a sold item - shown in the Material Supply module instead
             $lineGstPct = sales_num($l['gstPct'] ?? 0);
@@ -148,13 +148,13 @@ layout_start('saleorders');
             $lineAmt = $lineTaxable + $lineGstAmt; // rate x qty, inclusive of this line's own GST %
             $soLineItemsTotal += $lineAmt;
         ?>
-        <tr><td><?= h($l['item'] ?? '') ?></td><td class="mono"><?= h(($l['hsn'] ?? '') ?: '-') ?></td><td><?= h(($l['revisionNo'] ?? '') ?: '-') ?></td><td><?= h(($l['drawingNo'] ?? '') ?: '-') ?></td>
+        <tr><td><?= h($l['item'] ?? '') ?></td><td class="mono"><?= h(($l['hsn'] ?? '') ?: '-') ?></td><td><?= h(($l['revisionNo'] ?? '') ?: '-') ?></td><td><?= h(($l['drawingNo'] ?? '') ?: '-') ?></td><td class="mono"><?= h(($l['clientPO'] ?? '') ?: '-') ?></td>
           <td class="mono" style="text-align:right"><?= h($l['qty'] ?? 0) ?><?php if (!empty($l['unit'])): ?> <?= h($l['unit']) ?><?php endif; ?></td><td class="mono" style="text-align:right"><?= h(inr($l['rate'] ?? 0)) ?></td>
           <td class="mono" style="text-align:right"><?= h($lineGstPct) ?>%</td>
           <td class="mono" style="text-align:right"><?= h(inr($lineGstAmt)) ?></td>
           <td class="mono" style="text-align:right"><?= h(inr($lineAmt)) ?></td></tr>
         <?php endforeach; ?>
-        <tr class="hsn-total-row" style="font-weight:700"><td colspan="8" style="text-align:right">Total (incl. GST)</td><td class="mono" style="text-align:right"><?= h(inr($soLineItemsTotal)) ?></td></tr>
+        <tr class="hsn-total-row" style="font-weight:700"><td colspan="9" style="text-align:right">Total (incl. GST)</td><td class="mono" style="text-align:right"><?= h(inr($soLineItemsTotal)) ?></td></tr>
       </tbody></table>
     </div>
 <?php

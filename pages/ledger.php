@@ -3,6 +3,8 @@ require_once __DIR__ . '/../includes/bootstrap.php';
 require_login();
 require_once __DIR__ . '/../includes/modules/accounts.php';
 require_once __DIR__ . '/../includes/modules/billing.php';
+require_once __DIR__ . '/../includes/modules/purchasing.php'; // purchasing_po_tax_totals() for the Ledger Totals view
+require_once __DIR__ . '/../includes/modules/sales.php'; // sales_so_grand_total() for the Ledger Totals view
 $c = current_company();
 $heads = accounts_heads();
 $entries = accounts_journal();
@@ -57,23 +59,35 @@ layout_start('ledger');
     </div>
 
 <?php elseif ($tab === 'netpayment'):
-    // Cash-basis view, separate from the accrual Profit/Loss above: actual money received from
-    // customers (paymentReceipts) vs actual money paid out (expenses), regardless of which period
-    // the underlying invoice/expense was booked in.
+    // Cash-basis view, same Credit/Debit split as the Ledger Summary tab: money coming in (Sale
+    // Orders + Payment Receipts) vs money going out (Purchase Orders + Expenses + Vendor Payments),
+    // regardless of which period the underlying order/invoice was originally booked in.
     $receipts = db_scoped('paymentReceipts');
     $expRows = accounts_expenses();
-    $totalReceived = array_sum(array_map(fn($p) => (float)($p['amount'] ?? 0), $receipts));
-    $totalPaidOut = array_sum(array_map(fn($e) => (float)($e['amount'] ?? 0), $expRows));
+    $poRows = db_scoped('purchaseOrders');
+    $soRows = db_scoped('saleOrders');
+    $vpRows = db_scoped('vendorPayments');
+    $scrapRows = array_values(array_filter(db_scoped('scrapEntries'), fn($s) => ($s['disposedStatus'] ?? '') === 'sold' && (float)($s['amount'] ?? 0) > 0));
+    $totalReceived = array_sum(array_map(fn($p) => (float)($p['amount'] ?? 0), $receipts))
+        + array_sum(array_map(fn($so) => sales_so_grand_total($so), $soRows))
+        + array_sum(array_map(fn($s) => (float)($s['amount'] ?? 0), $scrapRows));
+    $totalPaidOut = array_sum(array_map(fn($e) => (float)($e['amount'] ?? 0), $expRows))
+        + array_sum(array_map(fn($po) => purchasing_po_tax_totals($po)['grandTotal'], $poRows))
+        + array_sum(array_map(fn($vp) => (float)($vp['amount'] ?? 0), $vpRows));
     $netPayment = $totalReceived - $totalPaidOut;
     $netRows = [];
     foreach ($receipts as $p) $netRows[] = ['date' => $p['date'] ?? '', 'type' => 'Received', 'desc' => 'Payment from ' . (db_find('customers', $p['customerId'] ?? '')['name'] ?? '-'), 'amount' => (float)($p['amount'] ?? 0)];
+    foreach ($soRows as $so) $netRows[] = ['date' => $so['orderDate'] ?? '', 'type' => 'Received', 'desc' => 'Sale Order ' . $so['id'], 'amount' => sales_so_grand_total($so)];
+    foreach ($scrapRows as $s) $netRows[] = ['date' => $s['date'] ?? '', 'type' => 'Received', 'desc' => 'Scrap Sold ' . $s['id'], 'amount' => (float)($s['amount'] ?? 0)];
     foreach ($expRows as $e) $netRows[] = ['date' => $e['date'] ?? '', 'type' => 'Paid', 'desc' => ($e['narration'] ?? '') ?: 'Expense', 'amount' => -(float)($e['amount'] ?? 0)];
+    foreach ($poRows as $po) $netRows[] = ['date' => $po['orderDate'] ?? '', 'type' => 'Paid', 'desc' => 'Purchase Order ' . $po['id'], 'amount' => -purchasing_po_tax_totals($po)['grandTotal']];
+    foreach ($vpRows as $vp) $netRows[] = ['date' => $vp['date'] ?? '', 'type' => 'Paid', 'desc' => 'Vendor Payment ' . $vp['id'], 'amount' => -(float)($vp['amount'] ?? 0)];
     usort($netRows, fn($a, $b) => strcmp($b['date'], $a['date']));
     $lp = paginate($netRows, 15);
     ?>
     <div class="kpi-row">
-      <div class="kpi-card green"><div class="lbl">Total Received</div><div class="val"><?= h(inr($totalReceived)) ?></div><div class="sub">from customer payments</div></div>
-      <div class="kpi-card red"><div class="lbl">Total Paid Out</div><div class="val"><?= h(inr($totalPaidOut)) ?></div><div class="sub">expenses paid</div></div>
+      <div class="kpi-card green"><div class="lbl">Total Received</div><div class="val"><?= h(inr($totalReceived)) ?></div><div class="sub">Sale Orders + Payment Receipts + Scrap Sold</div></div>
+      <div class="kpi-card red"><div class="lbl">Total Paid Out</div><div class="val"><?= h(inr($totalPaidOut)) ?></div><div class="sub">Purchase Orders + Expenses + Vendor Payments</div></div>
       <div class="kpi-card <?= $netPayment >= 0 ? 'blue' : 'amber' ?>"><div class="lbl">Net Payment</div><div class="val"><?= h(inr(abs($netPayment))) ?></div><div class="sub"><?= $netPayment >= 0 ? 'net cash in' : 'net cash out' ?></div></div>
     </div>
     <div class="card-pp card-flush"><div class="ledger-scroll"><table class="pp-table">
@@ -134,32 +148,41 @@ layout_start('ledger');
             $groups[$key]['expense'] = ($groups[$key]['expense'] ?? 0) + ($type === 'expense' ? $dr - $cr : 0);
         }
     } else {
+        // Debit = money going out (Purchase Orders + Expenses + Vendor Payments), Credit = money coming
+        // in (Sale Orders + Payment Receipts) - a plain business total, not the formal double-entry
+        // journal (which always balances to zero by construction and so never shows which side actually
+        // moved).
         $groups = [];
-        foreach ($entries as $j) {
-            $key = $periodKey($j['date'] ?? '');
-            if (!$key) continue;
+        $bump = function ($date, $side, $amt) use (&$groups, $periodKey) {
+            $key = $periodKey($date);
+            if (!$key || $amt <= 0) return;
             if (!isset($groups[$key])) $groups[$key] = ['dr' => 0.0, 'cr' => 0.0];
-            if (($j['drCr'] ?? '') === 'debit') $groups[$key]['dr'] += (float)$j['amount'];
-            elseif (($j['drCr'] ?? '') === 'credit') $groups[$key]['cr'] += (float)$j['amount'];
-        }
+            $groups[$key][$side] += $amt;
+        };
+        foreach (db_scoped('purchaseOrders') as $po) $bump($po['orderDate'] ?? '', 'dr', purchasing_po_tax_totals($po)['grandTotal']);
+        foreach (accounts_expenses() as $e) $bump($e['date'] ?? '', 'dr', (float)($e['amount'] ?? 0));
+        foreach (db_scoped('vendorPayments') as $vp) $bump($vp['date'] ?? '', 'dr', (float)($vp['amount'] ?? 0));
+        foreach (db_scoped('saleOrders') as $so) $bump($so['orderDate'] ?? '', 'cr', sales_so_grand_total($so));
+        foreach (db_scoped('paymentReceipts') as $p) $bump($p['date'] ?? '', 'cr', (float)($p['amount'] ?? 0));
+        foreach (db_scoped('scrapEntries') as $s) if (($s['disposedStatus'] ?? '') === 'sold') $bump($s['date'] ?? '', 'cr', (float)($s['amount'] ?? 0));
     }
     krsort($groups);
     ?>
-    <div class="d-flex gap-2 mb-2">
-      <?php $rangeParams = array_filter(['from' => $dateFrom, 'to' => $dateTo], fn($v) => $v !== '');
-      foreach (['ledger' => 'Ledger Totals (Debit/Credit)', 'sales' => 'Sales & Collections', 'incomeexpense' => 'Income vs Expense'] as $vKey => $vLabel): ?>
-        <a class="btn-soft<?= $view === $vKey ? ' active' : '' ?>" style="text-decoration:none<?= $view === $vKey ? ';background:var(--pp-blue);color:#fff;border-color:var(--pp-blue)' : '' ?>" href="<?= h(url('ledger', ['tab' => 'summary', 'view' => $vKey, 'period' => $period] + $rangeParams)) ?>"><?= h($vLabel) ?></a>
-      <?php endforeach; ?>
-    </div>
-    <div class="card-pp list-filter-card mb-3"><form class="list-filter-row" method="get" action="<?= h(url('ledger')) ?>" style="justify-content:space-between">
+    <?php $rangeParams = array_filter(['from' => $dateFrom, 'to' => $dateTo], fn($v) => $v !== ''); ?>
+    <div class="card-pp list-filter-card mb-3"><form class="list-filter-row ledger-period-form" method="get" action="<?= h(url('ledger')) ?>">
       <input type="hidden" name="tab" value="summary">
       <input type="hidden" name="view" value="<?= h($view) ?>">
-      <div class="list-filter-field" style="flex-direction:row;display:flex;gap:8px">
+      <div class="list-filter-field ledger-view-toggle" style="flex-direction:row;display:flex;gap:8px;flex-basis:100%">
+        <?php foreach (['ledger' => 'Ledger Totals (Debit/Credit)', 'sales' => 'Sales & Collections', 'incomeexpense' => 'Income vs Expense'] as $vKey => $vLabel): ?>
+          <a class="btn-soft<?= $view === $vKey ? ' active' : '' ?>" style="text-decoration:none<?= $view === $vKey ? ';background:var(--pp-blue);color:#fff;border-color:var(--pp-blue)' : '' ?>" href="<?= h(url('ledger', ['tab' => 'summary', 'view' => $vKey, 'period' => $period] + $rangeParams)) ?>"><?= h($vLabel) ?></a>
+        <?php endforeach; ?>
+      </div>
+      <div class="list-filter-field ledger-period-toggle" style="flex-direction:row;display:flex;gap:8px">
         <?php foreach (['daily' => 'Daily Summary', 'monthly' => 'Monthly Summary', 'yearly' => 'Yearly Summary'] as $pKey => $pLabel): ?>
           <a class="btn-soft<?= $period === $pKey ? ' active' : '' ?>" style="text-decoration:none<?= $period === $pKey ? ';background:var(--pp-orange);color:#fff;border-color:var(--pp-orange)' : '' ?>" href="<?= h(url('ledger', ['tab' => 'summary', 'view' => $view, 'period' => $pKey] + $rangeParams)) ?>"><?= h($pLabel) ?></a>
         <?php endforeach; ?>
       </div>
-      <div class="list-filter-row" style="gap:16px;border-left:1px solid var(--pp-stone-200);padding-left:20px">
+      <div class="list-filter-row ledger-period-dates" style="gap:16px">
         <div class="list-filter-field" style="min-width:160px"><label>Date From</label><input type="date" class="form-control form-control-sm" name="from" value="<?= h($dateFrom) ?>"></div>
         <div class="list-filter-field" style="min-width:160px"><label>Date To</label><input type="date" class="form-control form-control-sm" name="to" value="<?= h($dateTo) ?>"></div>
         <div class="list-filter-field">

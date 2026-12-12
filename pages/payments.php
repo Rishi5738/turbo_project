@@ -68,12 +68,14 @@ layout_start('payments');
       <thead><tr><th style="width:4%">S.No</th><th style="width:12%">Receipt No.</th><th style="width:15%">Customer</th><th style="width:10%">Invoice Ref</th><th style="width:10%;text-align:right">Amount</th><th style="width:9%;text-align:right">TDS</th><th style="width:10%;text-align:right">Received</th><th style="width:8%">Mode</th><th style="width:10%">Ref No.</th><th style="width:8%">Date</th><th style="width:4%;text-align:right">Actions</th></tr></thead>
       <tbody id="payTbody"><tr><td colspan="11"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading payments&hellip;</div></td></tr></tbody>
     </table>
+    <div id="payPager"></div>
     </div>
 <script>
 (function () {
   var BASE = window.APP_BASE_URL || '';
   var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('payTbody');
+  var pager = ppClientPaginate(document.getElementById('payPager'), function (pageItems, start) { render(pageItems, start); });
   var allPayments = [];
   var searchInput = document.getElementById('paySearch');
   var modeFilter = document.getElementById('payModeFilter');
@@ -90,7 +92,7 @@ layout_start('payments');
     return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
   }
 
-  function render(list) {
+  function render(list, start) {
     if (!list.length) {
       var msg = allPayments.length ? 'No payments match your search' : 'No payments recorded';
       tbody.innerHTML = '<tr><td colspan="11"><div class="empty-state">' + msg + '</div></td></tr>';
@@ -98,6 +100,7 @@ layout_start('payments');
     }
     tbody.innerHTML = '';
     list.forEach(function (pm, i) {
+      i += start;
       var detail = BASE + '/pages/paymentdetail.php?id=' + encodeURIComponent(pm.id) + '&detailBackView=payments';
       var editUrl = BASE + '/pages/paymentform.php?id=' + encodeURIComponent(pm.id);
       var receiptUrl = BASE + '/pages/paymentdetail.php?id=' + encodeURIComponent(pm.id) + '&export=print';
@@ -141,7 +144,7 @@ layout_start('payments');
       }
       return true;
     });
-    render(filtered);
+    pager.setData(filtered);
   }
 
   function load() {

@@ -182,6 +182,7 @@ function purchaseorders_api_validate(array $in, ?array $po): array {
     $destination = $g('poDestination');
     $orderDateRaw = $g('poOrderDate');
     $expectedDateRaw = $g('poExpectedDate');
+    $advanceRaw = $g('poAdvanceAmount', '0');
     $err = null;
     if ($vendorId === '') $err = db_scoped('vendors') ? 'Please select a vendor' : 'Please add a vendor first';
     elseif (!purchasing_company_vendor($vendorId)) $err = 'The selected vendor was not found in this company';
@@ -199,6 +200,7 @@ function purchaseorders_api_validate(array $in, ?array $po): array {
         purchasing_len_error($otherReferences, 'Other references', 100),
         purchasing_len_error($dispatchedThrough, 'Dispatched through', 100),
         purchasing_len_error($destination, 'Destination', 100),
+        purchasing_num_error($advanceRaw, 'Advance amount', 0, 9999999999, false),
     ]);
 
     $status = in_array($g('poStatus'), ['sent', 'partial', 'received'], true) ? $g('poStatus') : 'sent';
@@ -225,6 +227,10 @@ function purchaseorders_api_validate(array $in, ?array $po): array {
     $cgstAmount = round($totalCgstAmt, 2);
     $sgstAmount = round($totalSgstAmt, 2);
     $grandTotal = round($subtotal + $cgstAmount + $sgstAmount, 2);
+    $advanceAmount = is_numeric($advanceRaw) ? round((float)$advanceRaw, 2) : 0.0;
+    if (!$err && $advanceAmount > $grandTotal + 0.005) {
+        $err = 'Advance amount (' . inr($advanceAmount) . ') cannot exceed the order\'s own Grand Total (' . inr($grandTotal) . ')';
+    }
 
     $data = [
         'vendorId' => $vendorId,
@@ -238,6 +244,7 @@ function purchaseorders_api_validate(array $in, ?array $po): array {
         'cgstAmount' => $cgstAmount,
         'sgstAmount' => $sgstAmount,
         'grandTotal' => $grandTotal,
+        'advanceAmount' => $advanceAmount,
         'orderDate' => $orderDateRaw ?: today(),
         'expectedDate' => $expectedDateRaw,
         'termsConditions' => $terms,
@@ -252,6 +259,25 @@ function purchaseorders_api_validate(array $in, ?array $po): array {
     return [$data, $err, $vendorData, $linkLines, $materialUnitEdits];
 }
 
+/**
+ * Per-line computed figures (ordered/received/pending/unstocked/unit) for the Receive Goods and Store
+ * Inventory modals on pages/purchaseorders.php - mirrors that page's own $lineData computation exactly.
+ */
+function purchaseorders_api_line_data(array $p): array {
+    $materialUnits = [];
+    foreach (db_scoped('rawMaterials') as $m) $materialUnits[(string)$m['id']] = $m['unit'] ?? 'Kg';
+    $out = [];
+    foreach (purchasing_po_lines($p) as $line) {
+        $mid = (string)($line['materialId'] ?? '');
+        $ordered = (float)($line['qty'] ?? 0);
+        $received = purchasing_po_line_received_qty($p, $mid);
+        $pending = max(0, round($ordered - $received, 3));
+        $unstocked = purchasing_po_line_unstocked_qty($p, $mid);
+        $out[] = ['materialId' => $mid, 'item' => (string)($line['item'] ?? ''), 'ordered' => $ordered, 'received' => $received, 'pending' => $pending, 'unstocked' => $unstocked, 'unit' => $materialUnits[$mid] ?? 'Kg'];
+    }
+    return $out;
+}
+
 if ($method === 'GET') {
     $id = get('id');
     if ($id !== '') {
@@ -260,17 +286,45 @@ if ($method === 'GET') {
         $p['orderedQty'] = (float)($p['qty'] ?? 0);
         $p['receivedQty'] = purchasing_po_received_qty($p);
         $p['pendingQty'] = purchasing_po_pending_qty($p);
+        $p['unstockedQty'] = purchasing_po_unstocked_qty($p);
+        $p['liveStatus'] = purchasing_po_live_status($p);
+        $p['unit'] = purchasing_po_unit($p) ?: 'Kg';
         $p['vendorName'] = purchasing_vendor_name($p['vendorId'] ?? '');
         $p['receipts'] = is_array($p['receipts'] ?? null) ? $p['receipts'] : [];
+        $p['lineData'] = purchaseorders_api_line_data($p);
         json_response(['purchaseOrder' => $p]);
     }
+    $customerNamesById = [];
+    foreach (db_scoped('customers') as $c) $customerNamesById[$c['id']] = $c['name'] ?? '';
+    $soCustomerNames = [];
+    foreach (db_scoped('saleOrders') as $s) $soCustomerNames[$s['id']] = $s['id'] . ' — ' . ($customerNamesById[$s['customerId'] ?? ''] ?? '');
+
     $list = db_scoped('purchaseOrders');
     foreach ($list as &$p) {
         $p['orderedQty'] = (float)($p['qty'] ?? 0);
         $p['receivedQty'] = purchasing_po_received_qty($p);
         $p['pendingQty'] = purchasing_po_pending_qty($p);
+        $p['unstockedQty'] = purchasing_po_unstocked_qty($p);
+        $p['liveStatus'] = purchasing_po_live_status($p);
+        $p['unit'] = purchasing_po_unit($p) ?: 'Kg';
         $p['vendorName'] = purchasing_vendor_name($p['vendorId'] ?? '');
+        $refNo = (string)($p['referenceNo'] ?? '');
+        $p['soNoDisplay'] = $refNo !== '' ? ($soCustomerNames[$refNo] ?? $refNo) : '';
         $p['receipts'] = is_array($p['receipts'] ?? null) ? $p['receipts'] : [];
+        $p['lineData'] = purchaseorders_api_line_data($p);
+        // Debit confirmation modal figures: this PO's own returns/debit notes.
+        $poReturns = db_where('returns', 'poId', $p['id']);
+        $debitAmount = 0.0; $dnIds = [];
+        foreach ($poReturns as $pr) {
+            $debitAmount += (float)($pr['debitAmount'] ?? 0);
+            if (!empty($pr['debitNoteId'])) $dnIds[] = (string)$pr['debitNoteId'];
+        }
+        $dnIds = array_values(array_unique($dnIds));
+        $paidAmount = 0.0;
+        foreach ($dnIds as $dnId) { $dn = db_find('debitNotes', $dnId); if ($dn) $paidAmount += (float)($dn['amount'] ?? 0); }
+        $p['debitAmount'] = $debitAmount;
+        $p['debitNoteIds'] = $dnIds;
+        $p['debitPaidAmount'] = $paidAmount;
     }
     unset($p);
     json_response(['purchaseOrders' => $list]);
@@ -358,6 +412,16 @@ if ($method === 'POST') {
                     stock_register_unit_option($newUnit);
                 }
             }
+            // This brand-new PO's own unpaid balance (Grand Total minus any Advance Amount) joins the
+            // vendor's outstanding balance, same pool Vendor Payments pays down.
+            purchasing_po_sync_vendor_outstanding('', 0.0, $data['vendorId'], purchasing_po_balance($data));
+            // The advance itself is real cash leaving the bank right now (unlike the rest of the PO,
+            // which isn't owed/posted until goods are actually received via GRN) - posted the same way
+            // a Vendor Payment is, just tagged to this PO instead of a separate payment record.
+            accounts_sync_entries('purchaseorder_advance', $data['id'], today(), 'Advance Paid - PO ' . $data['id'], [
+                ['accountName' => 'Accounts Payable', 'accountType' => 'liability', 'drCr' => 'debit', 'amount' => (float)($data['advanceAmount'] ?? 0)],
+                ['accountName' => 'Bank', 'accountType' => 'asset', 'drCr' => 'credit', 'amount' => (float)($data['advanceAmount'] ?? 0)],
+            ]);
         });
         json_response(['purchaseOrder' => $data], 201);
     } catch (Throwable $ex) {
@@ -378,10 +442,17 @@ if ($method === 'PUT') {
     // Prevent reducing ordered quantity below already received quantity
     $alreadyReceived = purchasing_po_received_qty($po);
     if ((float)($data['qty'] ?? 0) < $alreadyReceived) {
-        json_error("Ordered quantity cannot be less than already received quantity ({$alreadyReceived} Kg).", 400);
+        $poApiUnit = purchasing_po_unit($po) ?: 'Kg';
+        json_error("Ordered quantity cannot be less than already received quantity ({$alreadyReceived} {$poApiUnit}).", 400);
     }
 
     try {
+        // This PO's own contribution to the vendor's outstanding balance, as it stood before this edit
+        // - captured against the OLD record (and old vendor, in case the vendor itself is being
+        // changed) before anything below overwrites it.
+        $oldVendorId = (string)($po['vendorId'] ?? '');
+        $oldBalance = purchasing_po_balance($po);
+
         $rec = array_merge($po, $data);
         $newOrdered = (float)($rec['qty'] ?? 0);
         $rec['receivedQty'] = $alreadyReceived;
@@ -401,7 +472,7 @@ if ($method === 'PUT') {
             if ($rm) $rec['rawMaterialId'] = $rm['id'];
         }
 
-        db_tx(function () use ($rec, $vendorData, $linkLines, $materialUnitEdits) {
+        db_tx(function () use ($rec, $vendorData, $linkLines, $materialUnitEdits, $oldVendorId, $oldBalance) {
             db_save('purchaseOrders', $rec);
             // Vendor Details section writes back to the vendor's own master record.
             $vendor = db_find('vendors', $rec['vendorId']);
@@ -418,6 +489,15 @@ if ($method === 'PUT') {
                     stock_register_unit_option($newUnit);
                 }
             }
+            // Move this PO's own contribution to what's owed from its old balance (and vendor, if that
+            // changed) to its new one - never left double-counted on both, never dropped from either.
+            purchasing_po_sync_vendor_outstanding($oldVendorId, $oldBalance, (string)$rec['vendorId'], purchasing_po_balance($rec));
+            // Re-post the advance at whatever it is now - accounts_sync_entries() replaces the prior
+            // posting outright, so an advance that changed (or was removed) never double-posts or lingers.
+            accounts_sync_entries('purchaseorder_advance', $rec['id'], today(), 'Advance Paid - PO ' . $rec['id'], [
+                ['accountName' => 'Accounts Payable', 'accountType' => 'liability', 'drCr' => 'debit', 'amount' => (float)($rec['advanceAmount'] ?? 0)],
+                ['accountName' => 'Bank', 'accountType' => 'asset', 'drCr' => 'credit', 'amount' => (float)($rec['advanceAmount'] ?? 0)],
+            ]);
         });
         json_response(['purchaseOrder' => $rec]);
     } catch (Throwable $ex) {
@@ -434,6 +514,10 @@ if ($method === 'DELETE') {
     db_tx(function () use ($p) {
         // Reverse only actual received goods stock
         purchasing_po_reverse_received($p);
+        // This PO's own unpaid balance comes back off the vendor's outstanding balance too - it's no
+        // longer owed once the order itself is gone.
+        purchasing_po_sync_vendor_outstanding((string)($p['vendorId'] ?? ''), purchasing_po_balance($p), '', 0.0);
+        accounts_remove_entries('purchaseorder_advance', $p['id']);
         db_delete('purchaseOrders', $p['id']);
     });
     json_response(['ok' => true]);

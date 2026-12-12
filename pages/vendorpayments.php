@@ -63,12 +63,14 @@ layout_start('vendorpayments');
       <thead><tr><th style="width:4%">S.No</th><th style="width:16%">Payment No.</th><th style="width:22%">Vendor</th><th style="width:13%;text-align:right">Amount</th><th style="width:11%">Mode</th><th style="width:14%">Ref No.</th><th style="width:12%">Date</th><th style="width:8%;text-align:right">Actions</th></tr></thead>
       <tbody id="vpayTbody"><tr><td colspan="8"><div class="empty-state"><i class="fa-solid fa-spinner fa-spin"></i>Loading payments&hellip;</div></td></tr></tbody>
     </table>
+    <div id="vpayPager"></div>
     </div>
 <script>
 (function () {
   var BASE = window.APP_BASE_URL || '';
   var csrf = window.CSRF_TOKEN || '';
   var tbody = document.getElementById('vpayTbody');
+  var pager = ppClientPaginate(document.getElementById('vpayPager'), function (pageItems, start) { render(pageItems, start); });
   var allPayments = [];
   var searchInput = document.getElementById('vpaySearch');
   var modeFilter = document.getElementById('vpayModeFilter');
@@ -85,7 +87,7 @@ layout_start('vendorpayments');
     return t.getUTCDate() + ' ' + months[t.getUTCMonth()] + ' ' + t.getUTCFullYear();
   }
 
-  function render(list) {
+  function render(list, start) {
     if (!list.length) {
       var msg = allPayments.length ? 'No vendor payments match your search' : 'No vendor payments recorded';
       tbody.innerHTML = '<tr><td colspan="8"><div class="empty-state">' + msg + '</div></td></tr>';
@@ -93,6 +95,7 @@ layout_start('vendorpayments');
     }
     tbody.innerHTML = '';
     list.forEach(function (pm, i) {
+      i += start;
       var tr = document.createElement('tr');
       tr.innerHTML =
         '<td class="mono" style="color:var(--pp-stone-400)">' + (i + 1) + '</td>' +
@@ -130,7 +133,7 @@ layout_start('vendorpayments');
       }
       return true;
     });
-    render(filtered);
+    pager.setData(filtered);
   }
 
   function load() {

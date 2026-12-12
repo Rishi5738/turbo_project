@@ -24,7 +24,7 @@ function chart_line(array $labels, array $series, array $opts = []): string {
     $svg = '<svg viewBox="0 0 ' . $W . ' ' . $H . '" style="width:100%;height:auto" role="img">';
     for ($g = 0; $g <= 4; $g++) {
         $gv = $max * $g / 4; $gy = $y($gv);
-        $svg .= '<line x1="' . $padL . '" x2="' . ($W - $padR) . '" y1="' . $gy . '" y2="' . $gy . '" stroke="var(--pp-stone-200)" stroke-width="1"/>'
+        $svg .= '<line x1="' . $padL . '" x2="' . ($W - $padR) . '" y1="' . $gy . '" y2="' . $gy . '" stroke="#E7E5E4" stroke-width="1"/>'
               . '<text x="' . ($padL - 6) . '" y="' . ($gy + 3) . '" text-anchor="end" font-size="10" fill="var(--pp-stone-500)">' . h(indian_number($gv, 0)) . '</text>';
     }
     $step = max(1, (int)ceil($n / 8));
@@ -36,20 +36,48 @@ function chart_line(array $labels, array $series, array $opts = []): string {
         $svg .= '<text x="' . $lx . '" y="' . ($H - 8) . '" text-anchor="' . $anchor . '" font-size="10" fill="var(--pp-stone-500)">' . h($lb) . '</text>';
     }
     $si = 0;
+    $defs = '';
     foreach ($series as $name => $vals) {
         $color = CHART_COLORS[$si % count(CHART_COLORS)];
         $pts = [];
-        foreach (array_values($vals) as $i => $v) $pts[] = round($x($i), 1) . ',' . round($y($v), 1);
+        foreach (array_values($vals) as $i => $v) $pts[] = [$x($i), $y($v)];
+        $path = chart_smooth_path($pts);
         if ($si === 0 && !empty($opts['fill']) && $pts) {
-            $svg .= '<polygon points="' . $x(0) . ',' . ($padT + $ih) . ' ' . implode(' ', $pts) . ' ' . $x(count($pts) - 1) . ',' . ($padT + $ih) . '" fill="' . $color . '" opacity="0.12"/>';
+            $gid = 'lg' . substr(md5($name . $si . $W . $H), 0, 8);
+            $defs .= '<linearGradient id="' . $gid . '" x1="0" y1="' . $padT . '" x2="0" y2="' . ($padT + $ih) . '" gradientUnits="userSpaceOnUse">'
+                   . '<stop offset="0%" stop-color="' . $color . '" stop-opacity="0.35"/>'
+                   . '<stop offset="100%" stop-color="' . $color . '" stop-opacity="0.02"/>'
+                   . '</linearGradient>';
+            $base = $padT + $ih;
+            $svg .= $defs . '<path d="' . $path . ' L ' . round(end($pts)[0], 1) . ',' . $base . ' L ' . round($pts[0][0], 1) . ',' . $base . ' Z" fill="url(#' . $gid . ')" stroke="none"/>';
         }
-        $svg .= '<polyline points="' . implode(' ', $pts) . '" fill="none" stroke="' . $color . '" stroke-width="2.5" stroke-linejoin="round"/>';
+        $svg .= '<path d="' . $path . '" fill="none" stroke="' . $color . '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
         foreach (array_values($vals) as $i => $v) {
-            $svg .= '<circle cx="' . $x($i) . '" cy="' . $y($v) . '" r="3" fill="' . $color . '"><title>' . h($labels[$i] ?? '') . ': ' . h(indian_number($v)) . '</title></circle>';
+            $svg .= '<circle cx="' . $x($i) . '" cy="' . $y($v) . '" r="2.5" fill="' . $color . '"><title>' . h($labels[$i] ?? '') . ': ' . h(indian_number($v)) . '</title></circle>';
         }
         $si++;
     }
     return $svg . '</svg>';
+}
+
+/** Catmull-Rom-to-Bezier smoothed SVG path through $pts = [[x,y], ...]. */
+function chart_smooth_path(array $pts): string {
+    $n = count($pts);
+    if ($n === 0) return '';
+    if ($n === 1) return 'M ' . round($pts[0][0], 1) . ',' . round($pts[0][1], 1);
+    $d = 'M ' . round($pts[0][0], 1) . ',' . round($pts[0][1], 1);
+    for ($i = 0; $i < $n - 1; $i++) {
+        $p0 = $pts[$i - 1] ?? $pts[$i];
+        $p1 = $pts[$i];
+        $p2 = $pts[$i + 1];
+        $p3 = $pts[$i + 2] ?? $p2;
+        $c1x = $p1[0] + ($p2[0] - $p0[0]) / 6;
+        $c1y = $p1[1] + ($p2[1] - $p0[1]) / 6;
+        $c2x = $p2[0] - ($p3[0] - $p1[0]) / 6;
+        $c2y = $p2[1] - ($p3[1] - $p1[1]) / 6;
+        $d .= ' C ' . round($c1x, 1) . ',' . round($c1y, 1) . ' ' . round($c2x, 1) . ',' . round($c2y, 1) . ' ' . round($p2[0], 1) . ',' . round($p2[1], 1);
+    }
+    return $d;
 }
 
 /**
@@ -69,7 +97,7 @@ function chart_bar(array $labels, array $series, array $opts = []): string {
     $svg = '<svg viewBox="0 0 ' . $W . ' ' . $H . '" style="width:100%;height:auto" role="img">';
     for ($g = 0; $g <= 4; $g++) {
         $gv = $max * $g / 4; $gy = $padT + $ih - ($gv / $max) * $ih;
-        $svg .= '<line x1="' . $padL . '" x2="' . ($W - $padR) . '" y1="' . $gy . '" y2="' . $gy . '" stroke="var(--pp-stone-200)" stroke-width="1"/>'
+        $svg .= '<line x1="' . $padL . '" x2="' . ($W - $padR) . '" y1="' . $gy . '" y2="' . $gy . '" stroke="#E7E5E4" stroke-width="1"/>'
               . '<text x="' . ($padL - 6) . '" y="' . ($gy + 3) . '" text-anchor="end" font-size="10" fill="var(--pp-stone-500)">' . h(indian_number($gv, 0)) . '</text>';
     }
     foreach ($labels as $i => $lb) {
@@ -84,6 +112,73 @@ function chart_bar(array $labels, array $series, array $opts = []): string {
             $si++;
         }
     }
+    return $svg . '</svg>';
+}
+
+/**
+ * Dark "trading terminal" style trend chart: glowing green/red bars (green = up on the
+ * previous point, red = down) with a smoothed glow line on top and small up-arrows marking
+ * local peaks. Meant to sit inside a dark-themed card (see .chart-card.dark-trend in CSS).
+ * $labels = x labels, $values = [values...] (one series only).
+ */
+function chart_trend_glow(array $labels, array $values, array $opts = []): string {
+    $W = 640; $H = (int)($opts['height'] ?? 220);
+    $padL = 40; $padR = 10; $padT = 20; $padB = 26;
+    $values = array_values($values);
+    $labels = array_values($labels);
+    $n = count($values);
+    if ($n === 0) return '<div class="empty-state"><i class="fa-solid fa-chart-line"></i>No data yet</div>';
+    $rawMax = 0;
+    foreach ($values as $v) $rawMax = max($rawMax, (float)$v);
+    $max = $rawMax > 0 ? $rawMax * 1.15 : 1;
+    $iw = $W - $padL - $padR; $ih = $H - $padT - $padB;
+    $slot = $iw / $n; $bw = min(28, $slot * 0.55);
+    $x = fn($i) => $padL + $slot * $i + $slot / 2;
+    $y = fn($v) => $padT + $ih - ((float)$v / $max) * $ih;
+    $base = $padT + $ih;
+
+    $fid = 'glow' . substr(md5(implode(',', $values) . $W . $H), 0, 8);
+    $svg = '<svg viewBox="0 0 ' . $W . ' ' . $H . '" style="width:100%;height:auto" role="img">'
+         . '<defs><filter id="' . $fid . '" x="-60%" y="-60%" width="220%" height="220%">'
+         . '<feGaussianBlur stdDeviation="3" result="blur"/>'
+         . '<feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>'
+         . '</filter></defs>';
+
+    for ($g = 0; $g <= 4; $g++) {
+        $gv = ($rawMax > 0 ? $rawMax : 1) * $g / 4; $gy = $y($gv);
+        $svg .= '<line x1="' . $padL . '" x2="' . ($W - $padR) . '" y1="' . $gy . '" y2="' . $gy . '" stroke="rgba(255,255,255,.08)" stroke-width="1"/>'
+              . '<text x="' . ($padL - 6) . '" y="' . ($gy + 3) . '" text-anchor="end" font-size="10" fill="#94A3B8">' . h(indian_number($gv, 0)) . '</text>';
+    }
+
+    $step = max(1, (int)ceil($n / 8));
+    foreach ($labels as $i => $lb) {
+        if ($i % $step) continue;
+        $svg .= '<text x="' . $x($i) . '" y="' . ($H - 8) . '" text-anchor="middle" font-size="10" fill="#94A3B8">' . h($lb) . '</text>';
+    }
+
+    $prev = null;
+    foreach ($values as $i => $v) {
+        $up = $prev === null || $v >= $prev;
+        $color = $up ? '#22C55E' : '#EF4444';
+        $bx = $x($i) - $bw / 2; $by = $y($v); $bh = max($base - $by, 1);
+        $svg .= '<rect x="' . round($bx, 1) . '" y="' . round($by, 1) . '" width="' . round($bw, 1) . '" height="' . round($bh, 1)
+              . '" rx="3" fill="' . $color . '" opacity="0.85" filter="url(#' . $fid . ')"><title>' . h(($labels[$i] ?? '') . ': ' . indian_number($v)) . '</title></rect>';
+        $prev = $v;
+    }
+
+    $pts = [];
+    foreach ($values as $i => $v) $pts[] = [$x($i), $y($v)];
+    $svg .= '<path d="' . chart_smooth_path($pts) . '" fill="none" stroke="#FB923C" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" filter="url(#' . $fid . ')" opacity="0.9"/>';
+
+    foreach ($values as $i => $v) {
+        $pv = $values[$i - 1] ?? null; $nv = $values[$i + 1] ?? null;
+        if ($pv !== null && $nv !== null && $v > $pv && $v >= $nv) {
+            $ax = $x($i); $ay = $y($v) - 9;
+            $svg .= '<path d="M ' . round($ax, 1) . ' ' . round($ay - 6, 1) . ' L ' . round($ax - 5, 1) . ' ' . round($ay + 4, 1)
+                  . ' L ' . round($ax + 5, 1) . ' ' . round($ay + 4, 1) . ' Z" fill="#4ADE80" filter="url(#' . $fid . ')"/>';
+        }
+    }
+
     return $svg . '</svg>';
 }
 

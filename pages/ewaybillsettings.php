@@ -58,7 +58,7 @@ layout_start('ewaybill');
         <div><h3>E-Way Bill API Settings</h3><div class="desc"><?= h($co['name']) ?> &middot; <?= h(ewb_mode_label()) ?></div></div>
       </div>
     </div>
-    <div class="card-pp mb-3" style="background:#fffbeb;border-color:#fde68a"><div style="font-size:12.5px;color:#92400e">
+    <div class="card-pp mb-3" style="background:rgba(245, 158, 11, .12);border-color:rgba(245, 158, 11, .4)"><div style="font-size:12.5px;color:#FBBF24">
       <b>Demo</b> issues numbers locally (no internet call). <b>Sandbox / Live</b> send the bill to the Whitebooks GSP; you need a GSP account with your e-way bill portal API username and password enabled for GSTIN <b><?= h($co['gstin'] ?? '') ?></b>.
       Credentials are stored in this system's database and are shared by all companies.
     </div></div>

@@ -187,7 +187,7 @@ layout_start('purchaseorders');
                       <?php foreach ($materials as $m): ?><option value="<?= h($m['id']) ?>" data-unit="<?= h($m['unit'] ?? '') ?>" <?= $lineMaterialId === (string)$m['id'] ? 'selected' : '' ?>><?= h($m['name'] ?? '') ?></option><?php endforeach; ?>
                     </select>
                   </td>
-                  <td><input type="number" step="1" min="1" class="form-control po-line-qty" name="poLineQty[]" value="<?= h($l['qty'] ?? '') ?>" placeholder="0" onkeydown="if(['.', 'e', 'E', '-', '+'].includes(event.key)) event.preventDefault();"></td>
+                  <td><input type="number" step="any" min="0" class="form-control po-line-qty" name="poLineQty[]" value="<?= h($l['qty'] ?? '') ?>" placeholder="0" onkeydown="if(['e', 'E', '-', '+'].includes(event.key)) event.preventDefault();"></td>
                   <td>
                     <select class="form-select po-line-unit" <?= $lineLocked ? '' : managed_select_attrs('materialUnits') ?> title="<?= h($lineLocked ? 'Set via Material Master — add a new material to choose its unit' : "Pick this new material's unit") ?>">
                       <?php foreach ($lineUnitOpts as $u): ?><option value="<?= h($u) ?>" <?= ($lineLocked && $u !== $lineUnit) ? 'disabled' : '' ?> <?= $u === $lineUnit ? 'selected' : '' ?>><?= h($u) ?></option><?php endforeach; ?>
@@ -500,7 +500,7 @@ layout_start('purchaseorders');
         tr.className = 'po-line-row';
         tr.innerHTML =
           '<td><select class="form-select po-line-item" name="poLineItem[]" data-crud="<?= h(url('pooptions')) ?>" data-crud-key="material" data-quick-placeholder="Add new material" data-csrf="<?= h(csrf_token()) ?>" data-crud-vendor="' + escapeHtml(vendorSelect ? vendorSelect.value : '') + '">' + materialOptionsHtml('', materialIdsChosenElsewhere(null)) + '</select></td>' +
-          '<td><input type="number" step="1" min="1" class="form-control po-line-qty" name="poLineQty[]" placeholder="0" onkeydown="if([\'.\', \'e\', \'E\', \'-\', \'+\'].includes(event.key)) event.preventDefault();"></td>' +
+          '<td><input type="number" step="any" min="0" class="form-control po-line-qty" name="poLineQty[]" placeholder="0" onkeydown="if([\'e\', \'E\', \'-\', \'+\'].includes(event.key)) event.preventDefault();"></td>' +
           '<td><select class="form-select po-line-unit"></select></td>' +
           '<td><input type="number" step="any" min="0" class="form-control po-line-rate" name="poLineRate[]" placeholder="0.00"></td>' +
           '<td><select class="form-select po-line-gst" title="This line\'s own GST % — automatically split equally into CGST and SGST for this line">' + gstOptionsHtml(currentGstPct()) + '</select></td>' +
@@ -751,15 +751,15 @@ layout_start('purchaseorders');
         for (var li = 0; li < lineItems.length; li++) {
           var l = lineItems[li], n = li + 1;
           if (!l.item) { showError('Line ' + n + ': item / material description is required.'); return; }
-          if (l.qty === '' || l.qty.indexOf('.') !== -1 || isNaN(l.qty) || !/^\d+$/.test(l.qty) || parseInt(l.qty, 10) <= 0) {
-            showError('Line ' + n + ': quantity must not contain decimal values and must be greater than 0.');
+          if (l.qty === '' || isNaN(l.qty) || parseFloat(l.qty) <= 0) {
+            showError('Line ' + n + ': quantity must be greater than 0.');
             return;
           }
           if (l.rate === '' || isNaN(l.rate) || parseFloat(l.rate) < 0) {
             showError('Line ' + n + ': rate must be a valid non-negative number.');
             return;
           }
-          totalQty += parseInt(l.qty, 10);
+          totalQty += parseFloat(l.qty);
         }
         // Advance Amount can never exceed the order's own Grand Total - recomputed fresh from the
         // just-collected line items rather than trusted from the summary card's own display text.

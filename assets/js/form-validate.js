@@ -467,8 +467,8 @@
         err = 'Please select a valid ' + label + ' from the list';
       }
     }
-    // Check Integer Quantity Fields
-    else if (el.type === 'number' && (el.name.indexOf('qty') > -1 || el.name.indexOf('quantity') > -1 || el.step === '1')) {
+    // Check Integer Fields (explicitly marked step="1", e.g. distance)
+    else if (el.type === 'number' && el.step === '1') {
       if (val !== '' && (!/^\d+$/.test(val) || parseInt(val, 10) < 0)) {
         err = label + ' must be a whole number (no decimals)';
       }

@@ -425,7 +425,7 @@ layout_start('grn');
         </div>
         <div class="mb-3">
           <label class="form-label">QTY RETURNED (<?= h($unit) ?>) *</label>
-          <input type="number" step="any" min="1" max="<?= h($displayRemainingQty) ?>" class="form-control" name="returnQty" id="inspQty" placeholder="e.g. 5" value="<?= h($existingReturn['qty'] ?? '') ?>" <?= $existingReturn ? '' : 'disabled' ?>>
+          <input type="number" step="any" min="0" max="<?= h($displayRemainingQty) ?>" class="form-control" name="returnQty" id="inspQty" placeholder="e.g. 5" value="<?= h($existingReturn['qty'] ?? '') ?>" <?= $existingReturn ? '' : 'disabled' ?>>
           <div style="font-size:11.5px;color:var(--pp-stone-400);margin-top:4px" id="inspQtyHint">Check "Raise Return" above to enter the return details.</div>
           <div style="font-size:11.5px;color:#dc2626;margin-top:4px;display:none" id="inspQtyErr"></div>
         </div>
@@ -512,7 +512,7 @@ layout_start('grn');
         var cappedByInspected = isFinite(inspected) && inspected > 0 && allowed === inspected;
         qtyInput.max = allowed > 0 ? allowed : 0;
         qtyHint.textContent = allowed > 0
-          ? ('Allowed: 1 to ' + allowed + ' ' + unit + (cappedByInspected ? ' (Inspected Qty)' : ''))
+          ? ('Allowed: up to ' + allowed + ' ' + unit + (cappedByInspected ? ' (Inspected Qty)' : ''))
           : ('No ' + unit + ' available to return');
       }
       function validateReturnQty() {
@@ -520,7 +520,7 @@ layout_start('grn');
         var cap = returnCap();
         var val = parseFloat(qtyInput.value);
         if (cap <= 0) { setFieldError(qtyInput, qtyErr, 'No quantity is available to return.'); return false; }
-        if (!isFinite(val) || val < 1) { setFieldError(qtyInput, qtyErr, 'Returned quantity must be at least 1 ' + unit + '.'); return false; }
+        if (!isFinite(val) || val <= 0) { setFieldError(qtyInput, qtyErr, 'Returned quantity must be greater than 0 ' + unit + '.'); return false; }
         if (val > cap) { setFieldError(qtyInput, qtyErr, 'Returned quantity cannot exceed the available quantity (' + cap + ' ' + unit + ').'); return false; }
         setFieldError(qtyInput, qtyErr, '');
         return true;

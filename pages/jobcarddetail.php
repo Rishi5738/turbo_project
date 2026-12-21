@@ -546,7 +546,7 @@ if ($reworkMode) {
         <div class="col-6"><label class="form-label">DRAWING NUMBER</label><input class="form-control" value="<?= h($rwId['drawingNumber']) ?>" readonly></div>
         <div class="col-6"><label class="form-label">PART NAME</label><input class="form-control" value="<?= h($rwId['partName']) ?>" readonly></div>
         <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" name="rwDate" value="<?= h($rv('rwDate', today())) ?>"></div>
-        <div class="col-6"><label class="form-label">QTY FOR REWORK</label><input type="number" class="form-control" name="rwQty" value="<?= h($rv('rwQty', $rwSuggested ?: '')) ?>"></div>
+        <div class="col-6"><label class="form-label">QTY FOR REWORK</label><input type="number" step="any" min="0" class="form-control" name="rwQty" value="<?= h($rv('rwQty', $rwSuggested ?: '')) ?>"></div>
         <div class="col-12"><label class="form-label">REASON</label><input class="form-control" name="rwReason" placeholder="e.g. Dia out of tolerance" value="<?= h($rv('rwReason', '')) ?>"></div>
         <div class="col-12"><label class="form-label">ACTION TAKEN</label><input class="form-control" name="rwAction" placeholder="e.g. Re-machined on CNC-01" value="<?= h($rv('rwAction', '')) ?>"></div>
         <div class="col-6"><label class="form-label">REWORKED BY</label><input class="form-control" name="rwBy" placeholder="Operator name" value="<?= h($rv('rwBy', '')) ?>"></div>

@@ -75,7 +75,7 @@ layout_start('readyfordispatch');
         <div class="col-6"><label class="form-label">PART NAME</label><input class="form-control" name="rdPartName" placeholder="Part name" value="<?= h($v('rdPartName', ($comp['name'] ?? '') ?: ($lastFi['partName'] ?? ''))) ?>"></div>
         <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" name="rdDate" value="<?= h($v('rdDate', today())) ?>"></div>
         <div class="col-6"><label class="form-label">MACHINE</label><?= production_logged_machine_select('rdMachine', is_post() ? post('rdMachine') : '') ?></div>
-        <div class="col-4"><label class="form-label">QTY DISPATCHED</label><input type="number" class="form-control" name="rdQty" value="<?= h($v('rdQty', $avail)) ?>"></div>
+        <div class="col-4"><label class="form-label">QTY DISPATCHED</label><input type="number" step="any" min="0" class="form-control" name="rdQty" value="<?= h($v('rdQty', $avail)) ?>"></div>
         <div class="col-4"><label class="form-label">VEHICLE NO. *</label><input class="form-control" name="rdVehicle" placeholder="TN-38-AB-1234" value="<?= h($v('rdVehicle', '')) ?>"></div>
         <div class="col-4"><label class="form-label">DRIVER NAME</label><input class="form-control" name="rdDriver" placeholder="Driver name" value="<?= h($v('rdDriver', '')) ?>"></div>
       </div>

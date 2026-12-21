@@ -175,7 +175,7 @@ if ($pb):
       <div class="row g-3">
         <div class="col-12" style="font-size:12px;color:var(--pp-stone-500)">Total rejected at Finishing: <b><?= h($rejTotal) ?></b> &middot; Already sent to rework: <b><?= h($sentTotal) ?></b></div>
         <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" name="rwDate" value="<?= h($rv('rwDate', today())) ?>"></div>
-        <div class="col-6"><label class="form-label">QTY FOR REWORK (Rework Input)</label><input type="number" class="form-control" name="rwQty" value="<?= h($rv('rwQty', $sug ?: 5)) ?>"></div>
+        <div class="col-6"><label class="form-label">QTY FOR REWORK (Rework Input)</label><input type="number" step="any" min="0" class="form-control" name="rwQty" value="<?= h($rv('rwQty', $sug ?: 5)) ?>"></div>
         <div class="col-12"><label class="form-label">REASON</label><input class="form-control" name="rwReason" placeholder="e.g. Dia out of tolerance" value="<?= h($rv('rwReason', '')) ?>"></div>
         <div class="col-12"><label class="form-label">ACTION TAKEN</label><input class="form-control" name="rwAction" placeholder="e.g. Re-machined on CNC-01" value="<?= h($rv('rwAction', '')) ?>"></div>
         <div class="col-6"><label class="form-label">REWORKED BY</label><input class="form-control" name="rwBy" placeholder="Operator name" value="<?= h($rv('rwBy', '')) ?>"></div>
@@ -225,7 +225,7 @@ if ($pb):
         <div class="col-3"><label class="form-label">MACHINE</label><select class="form-select form-select-sm" name="pb_machine"><?= $machineOpts('Molding', $ev('machineId', null)) ?></select></div>
         <div class="col-2"><label class="form-label">SHIFT</label><select class="form-select form-select-sm" name="pb_shift"><option<?= $ev('shift', 'Day') === 'Day' ? ' selected' : '' ?>>Day</option><option<?= $ev('shift', 'Day') === 'Night' ? ' selected' : '' ?>>Night</option></select></div>
         <div class="col-2"><label class="form-label">RAW MATL (Kg)</label><input type="number" step="any" class="form-control form-control-sm" name="pb_rmkg" value="<?= h($ev('rawMaterialKg', 900)) ?>"></div>
-        <div class="col-2"><label class="form-label">QTY PRODUCED (Pcs)</label><input type="number" class="form-control form-control-sm" name="pb_qty" value="<?= h($ev('qtyProduced', 480)) ?>"></div>
+        <div class="col-2"><label class="form-label">QTY PRODUCED (Pcs)</label><input type="number" step="any" min="0" class="form-control form-control-sm" name="pb_qty" value="<?= h($ev('qtyProduced', 480)) ?>"></div>
         <div class="col-3"><label class="form-label">WASTE (Kg)</label><input type="number" step="any" class="form-control form-control-sm" name="pb_waste" value="<?= h($ev('wasteKg', 20)) ?>"></div>
         <div class="col-4"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" name="pb_operator" placeholder="Operator name" value="<?= h($ev('operator', '')) ?>"></div>
       </div>
@@ -259,8 +259,8 @@ if ($pb):
       <div class="row g-2">
         <div class="col-3"><label class="form-label">DATE</label><input type="date" class="form-control form-control-sm" name="pb_fdate" value="<?= h($ev('date', today())) ?>"></div>
         <div class="col-3"><label class="form-label">MACHINE / LINE</label><select class="form-select form-select-sm" name="pb_fmachine"><?= $machineOpts('Finishing', $ev('machineId', null)) ?></select></div>
-        <div class="col-3"><label class="form-label">QTY FINISHED OK</label><input type="number" class="form-control form-control-sm" name="pb_finished" value="<?= h($ev('qtyFinished', 470)) ?>"></div>
-        <div class="col-3"><label class="form-label">QTY REJECTED</label><input type="number" class="form-control form-control-sm" name="pb_rejected" value="<?= h($ev('qtyRejected', 10)) ?>"></div>
+        <div class="col-3"><label class="form-label">QTY FINISHED OK</label><input type="number" step="any" min="0" class="form-control form-control-sm" name="pb_finished" value="<?= h($ev('qtyFinished', 470)) ?>"></div>
+        <div class="col-3"><label class="form-label">QTY REJECTED</label><input type="number" step="any" min="0" class="form-control form-control-sm" name="pb_rejected" value="<?= h($ev('qtyRejected', 10)) ?>"></div>
         <div class="col-4"><label class="form-label">OPERATOR</label><input class="form-control form-control-sm" name="pb_foperator" placeholder="Operator name" value="<?= h($ev('operator', '')) ?>"></div>
       </div>
       <div class="d-flex gap-2 mt-3 flex-wrap">

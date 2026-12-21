@@ -153,12 +153,12 @@ layout_start('rework');
         <div class="col-12"><label class="form-label">ACTION TAKEN</label><input class="form-control" name="rcAction" value="<?= h(is_post() ? post('rcAction') : ($r['action'] ?? '')) ?>" placeholder="e.g. Re-machined, re-polished"></div>
         <div class="col-6">
           <label class="form-label">QTY RECOVERED (OK)</label>
-          <input type="number" class="form-control" id="rcRecovered" name="rcQtyRecovered" value="<?= h(is_post() ? post('rcQtyRecovered') : ($lastBatch['recoveredQty'] ?? 0)) ?>" min="0" max="<?= h($batchCap) ?>">
+          <input type="number" step="any" class="form-control" id="rcRecovered" name="rcQtyRecovered" value="<?= h(is_post() ? post('rcQtyRecovered') : ($lastBatch['recoveredQty'] ?? 0)) ?>" min="0" max="<?= h($batchCap) ?>">
           <div id="rcRecoveredErr" class="invalid-feedback" style="display:none;font-size:11.5px;color:var(--pp-red);margin-top:4px"></div>
         </div>
         <div class="col-6">
           <label class="form-label">QTY SCRAPPED</label>
-          <input type="number" class="form-control" id="rcScrapped" name="rcQtyScrapped" value="<?= h(is_post() ? post('rcQtyScrapped') : ($lastBatch['scrappedQty'] ?? 0)) ?>" min="0" max="<?= h($batchCap) ?>">
+          <input type="number" step="any" class="form-control" id="rcScrapped" name="rcQtyScrapped" value="<?= h(is_post() ? post('rcQtyScrapped') : ($lastBatch['scrappedQty'] ?? 0)) ?>" min="0" max="<?= h($batchCap) ?>">
           <div id="rcScrappedErr" class="invalid-feedback" style="display:none;font-size:11.5px;color:var(--pp-red);margin-top:4px"></div>
         </div>
         <div class="col-12"><label class="form-label">COMPLETION NOTES</label><input class="form-control" name="rcNotes" value="<?= h(is_post() ? post('rcNotes') : ($lastBatch['notes'] ?? '')) ?>"></div>

@@ -86,7 +86,7 @@ layout_start('returns');
           </select>
           <div style="font-size:11.5px;color:var(--pp-stone-400);margin-top:4px">Pick a specific Goods Receipt Note to restrict and trace this return to that exact receipt, instead of the item's blended Recv total.</div>
         </div>
-        <div class="col-6"><label class="form-label">QTY RETURNED (<span id="rtnQtyUnit">Kg</span>) *</label><input type="number" step="any" min="1" class="form-control" name="rtnQty" id="rtnQty" value="<?= h($form['qty']) ?>" placeholder="e.g. 20">
+        <div class="col-6"><label class="form-label">QTY RETURNED (<span id="rtnQtyUnit">Kg</span>) *</label><input type="number" step="any" min="0" class="form-control" name="rtnQty" id="rtnQty" value="<?= h($form['qty']) ?>" placeholder="e.g. 20">
           <div style="font-size:11.5px;color:var(--pp-stone-400);margin-top:4px" id="rtnQtyHint"></div>
         </div>
         <div class="col-6"><label class="form-label">DEBIT AMOUNT (₹) *</label><input type="number" step="any" min="0" class="form-control" name="rtnAmount" value="<?= h($form['amount']) ?>" placeholder="e.g. 2000"></div>
@@ -203,7 +203,7 @@ layout_start('returns');
         var unit = currentMaterialUnit();
         qtyInput.max = allowed > 0 ? allowed : 0;
         document.getElementById('rtnQtyUnit').textContent = unit;
-        qtyHint.textContent = allowed > 0 ? ('Allowed: 1 to ' + allowed + ' ' + unit + ' (received quantity for this item)') : 'No received quantity available to return for this item on this purchase order';
+        qtyHint.textContent = allowed > 0 ? ('Allowed: up to ' + allowed + ' ' + unit + ' (received quantity for this item)') : 'No received quantity available to return for this item on this purchase order';
       }
 
       function filterMaterialsForPO(forceSelect) {
@@ -246,8 +246,8 @@ layout_start('returns');
           showError('No received quantity (Recv) is available to return for this item on this purchase order.');
           return;
         }
-        if (!isFinite(qtyVal) || qtyVal < 1) {
-          showError('Returned quantity must be at least 1 ' + currentMaterialUnit() + '.');
+        if (!isFinite(qtyVal) || qtyVal <= 0) {
+          showError('Returned quantity must be greater than 0 ' + currentMaterialUnit() + '.');
           return;
         }
         if (qtyVal > recvQty) {
@@ -282,7 +282,7 @@ layout_start('returns');
         var unit = l.unit || 'Kg';
         var disabled = recv <= 0 ? ' disabled' : '';
         var hint = recv > 0
-          ? ('Allowed: 1 to ' + recv + ' ' + unit + ' (received quantity for this item)')
+          ? ('Allowed: up to ' + recv + ' ' + unit + ' (received quantity for this item)')
           : 'No received quantity available to return for this item';
         var grns = poGrnsMap[poSelect.value] && poGrnsMap[poSelect.value][l.materialId] || [];
         var grnOptionsHtml = '<option value="">All receipts (blended Recv total)</option>' + grns.map(function (g) {
@@ -359,7 +359,7 @@ layout_start('returns');
           var recv = parseFloat(card.querySelector('.rtn-line-qty').max) || (parseFloat(card.dataset.recv) || 0);
           var itemName = card.querySelector('div').textContent.trim();
           var cardUnit = materialUnitsJs[card.dataset.material] || 'Kg';
-          if (qtyVal < 1) { showError(itemName + ': returned quantity must be at least 1 ' + cardUnit + '.'); return; }
+          if (qtyVal <= 0) { showError(itemName + ': returned quantity must be greater than 0 ' + cardUnit + '.'); return; }
           if (recv <= 0) { showError(itemName + ': no received quantity available to return.'); return; }
           if (qtyVal > recv) { showError(itemName + ': returned quantity cannot exceed the available quantity (' + recv + ' ' + cardUnit + ').'); return; }
           var amtVal = parseFloat(card.querySelector('.rtn-line-amount').value);

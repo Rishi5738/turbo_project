@@ -603,7 +603,7 @@ layout_start('grn');
         </div>
         <div class="mb-3">
           <label class="form-label">QTY RETURNED (<?= h($materialUnit) ?>) *</label>
-          <input type="number" step="any" min="1" class="form-control" name="returnQty" id="inspQty" placeholder="e.g. 5" value="<?= h($existingReturn['qty'] ?? '') ?>" <?= $existingReturn ? '' : 'disabled' ?>>
+          <input type="number" step="any" min="0" class="form-control" name="returnQty" id="inspQty" placeholder="e.g. 5" value="<?= h($existingReturn['qty'] ?? '') ?>" <?= $existingReturn ? '' : 'disabled' ?>>
           <div style="font-size:11.5px;color:var(--pp-stone-400);margin-top:4px" id="inspQtyHint">Check "Raise Return" above to enter the return details.</div>
           <div style="font-size:11.5px;color:#dc2626;margin-top:4px;display:none" id="inspQtyErr"></div>
         </div>
@@ -706,7 +706,7 @@ layout_start('grn');
         var cappedByInspected = isFinite(inspected) && inspected > 0 && allowed === inspected;
         qtyInput.max = allowed > 0 ? allowed : 0;
         qtyHint.textContent = allowed > 0
-          ? ('Allowed: 1 to ' + allowed + ' ' + materialUnit + ' (' + (cappedByInspected ? 'Inspected Qty' : 'available quantity for the selected GRN') + ')')
+          ? ('Allowed: up to ' + allowed + ' ' + materialUnit + ' (' + (cappedByInspected ? 'Inspected Qty' : 'available quantity for the selected GRN') + ')')
           : 'No quantity available to return';
       }
       function recalcAmount() {
@@ -757,7 +757,7 @@ layout_start('grn');
         var cappedByInspected = isFinite(inspected) && inspected > 0 && cap === inspected;
         var capNote = cappedByInspected ? 'Inspected Qty' : 'available quantity for the selected GRN';
         if (cap <= 0) { setFieldError(qtyInput, qtyErr, 'No quantity is available to return.'); return false; }
-        if (!isFinite(qtyVal) || qtyVal < 1) { setFieldError(qtyInput, qtyErr, 'Returned quantity must be at least 1 ' + materialUnit + '.'); return false; }
+        if (!isFinite(qtyVal) || qtyVal <= 0) { setFieldError(qtyInput, qtyErr, 'Returned quantity must be greater than 0 ' + materialUnit + '.'); return false; }
         if (qtyVal > cap) { setFieldError(qtyInput, qtyErr, 'Returned quantity cannot exceed the ' + capNote + ' (' + cap + ' ' + materialUnit + ').'); return false; }
         setFieldError(qtyInput, qtyErr, '');
         return true;

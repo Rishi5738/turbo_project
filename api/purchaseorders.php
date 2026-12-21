@@ -71,8 +71,7 @@ function purchaseorders_api_validate_lines(array $in): array {
         if ($item === '' && $qtyRaw === '' && $rateRaw === '') continue; // skip a fully-blank trailing row
         if ($item === '') { $error = "Line $n: item is required"; break; }
         if (mb_strlen($item) > 150) { $error = "Line $n: item must be at most 150 characters"; break; }
-        if ($qtyRaw === '' || !is_numeric($qtyRaw) || str_contains($qtyRaw, '.') || (float)$qtyRaw != (int)$qtyRaw) { $error = "Line $n: quantity must not contain decimal values"; break; }
-        if ((int)$qtyRaw <= 0) { $error = "Line $n: quantity must be greater than 0"; break; }
+        if ($qtyRaw === '' || !is_numeric($qtyRaw) || (float)$qtyRaw <= 0 || (float)$qtyRaw > 9999999999) { $error = "Line $n: quantity must be greater than 0"; break; }
         if ($rateRaw === '' || !is_numeric($rateRaw) || (float)$rateRaw < 0) { $error = "Line $n: rate must be a valid non-negative number"; break; }
         if ($gstRaw !== '' && ($e = purchasing_num_error($gstRaw, "Line $n GST %", 0, 100, false))) { $error = $e; break; }
         if ($unitRaw !== '' && ($e = purchasing_len_error($unitRaw, "Line $n unit", 20))) { $error = $e; break; }

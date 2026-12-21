@@ -1255,14 +1255,14 @@ function production_entry_fields(string $stage, array $machines, array $e, array
             . '<select class="form-select" name="ent_allocatedto">' . $empOpts . '</select></div>';
 
         return $in(4, 'DATE', 'ent_date', 'date', $v('date', today()))
-            . $inPh(4, 'QTY ALLOCATED (Pcs)', 'ent_qty', 'qtyProduced', $allocRemaining, 'min="0" max="' . h($allocRemaining) . '" title="Cannot exceed the remaining unallocated quantity (' . h($allocRemaining) . ' Pcs)"')
+            . $inPh(4, 'QTY ALLOCATED (Pcs)', 'ent_qty', 'qtyProduced', $allocRemaining, 'step="any" min="0" max="' . h($allocRemaining) . '" title="Cannot exceed the remaining unallocated quantity (' . h($allocRemaining) . ' Pcs)"')
             . $allocSelect
             . $in(12, 'REMARKS', 'ent_remarks', '', $v('remarks', ''), 'placeholder="Notes before cutting starts"');
     }
     if ($stage === 'Cutting') {
         return $mSel('MACHINE')
             . $in(4, 'HOUR SLOT', 'ent_hour', '', $v('hour', ''), 'placeholder="08:00-09:00"')
-            . $inPh(4, 'QTY CUT (Pcs)', 'ent_qty', 'qtyProduced', 40)
+            . $inPh(4, 'QTY CUT (Pcs)', 'ent_qty', 'qtyProduced', 40, 'step="any" min="0"')
             . $inPh(4, 'OUTER DIA (mm)', 'ent_dia', 'outerDia', 40.0, 'step="0.01"')
             . $inPh(4, 'TOTAL LENGTH (mm)', 'ent_len', 'totalLength', 120.0, 'step="0.01"')
             . $inPh(4, 'PRODUCT WEIGHT (Kg)', 'ent_weight', 'weight', 3.1, 'step="0.01"')
@@ -1272,7 +1272,7 @@ function production_entry_fields(string $stage, array $machines, array $e, array
         $ops = isset($e['operators']) && is_array($e['operators']) ? $e['operators'] : (!empty($e['operator']) ? [$e['operator']] : []);
         return $mSel('MACHINE (FURNACE)')
             . $in(4, 'HOUR SLOT', 'ent_hour', '', $v('hour', ''), 'placeholder="08:00-09:00"')
-            . $inPh(4, 'QTY FORGED (Pcs)', 'ent_qty', 'qtyProduced', 38)
+            . $inPh(4, 'QTY FORGED (Pcs)', 'ent_qty', 'qtyProduced', 38, 'step="any" min="0"')
             . $inPh(4, 'OUTER DIA 1 (mm)', 'ent_dia1', 'outerDia1', 65.0, 'step="0.01"')
             . $inPh(4, 'OUTER DIA 2 (mm)', 'ent_dia2', 'outerDia2', 42.0, 'step="0.01"')
             . $inPh(4, 'TOTAL LENGTH (mm)', 'ent_len', 'totalLength', 118.0, 'step="0.01"')
@@ -1313,7 +1313,7 @@ function production_entry_fields(string $stage, array $machines, array $e, array
         $qtyDoneDefault = $v('qtyProduced', $machiningRemaining > 0 ? min(35, $machiningRemaining) : 0);
         return $h
             . $in(4, 'HOUR SLOT', 'ent_hour', '', $v('hour', ''), 'placeholder="08:00-09:00"')
-            . $in(4, 'QTY DONE (Pcs)', 'ent_qty', 'number', $qtyDoneDefault, 'min="0" title="Pieces machined and ready for Final Inspection - only PASSED pieces there are added to Finished Goods stock"')
+            . $in(4, 'QTY DONE (Pcs)', 'ent_qty', 'number', $qtyDoneDefault, 'step="any" min="0" title="Pieces machined and ready for Final Inspection - only PASSED pieces there are added to Finished Goods stock"')
             . $in(4, 'OPERATOR', 'ent_operator', 'text', $v('operator', ''), 'placeholder="Operator name (comma separated)" autocomplete="off"');
     }
     if ($stage === 'Final Inspection' || $stage === 'Dispatch') {
@@ -1339,10 +1339,10 @@ function production_entry_fields(string $stage, array $machines, array $e, array
                 . ' &middot; Machining Qty Done: <b>' . h(purchasing_num($fiMachiningDone)) . ' Pcs</b>'
                 . ' (' . ($fiCheckRemaining > 0.0001 ? h(purchasing_num($fiCheckRemaining)) . ' Pcs remaining to check' : 'all pieces checked') . ')'
                 . '</div><div style="font-size:11.5px;color:var(--pp-stone-500);margin-top:2px">Rejected automatically goes to Scrap Management, Rework automatically goes to Rework History - saving or editing this entry keeps both in sync, no separate step needed.</div></div>';
-            return $h . $in(4, 'QTY CHECKED', 'ent_qtychecked', 'number', $v('qtyChecked', ''), 'min="0" max="' . h($fiCheckRemaining) . '" placeholder="Enter qty checked first" title="Cannot exceed Machining Qty Done still available to inspect (' . h(purchasing_num($fiCheckRemaining)) . ' Pcs)"')
-                . $in(4, 'PASSED', 'ent_qtypassed', 'number', $v('qtyPassed', ''), 'min="0" data-fi-lock' . $blocked)
-                . $in(4, 'REJ.', 'ent_qtyrejected', 'number', $v('qtyRejected', ''), 'min="0" data-fi-lock' . $blocked)
-                . $in(4, 'REWORK', 'ent_qtyrework', 'number', $v('qtyRework', $blocked ? '' : 0), 'min="0" data-fi-lock' . $blocked)
+            return $h . $in(4, 'QTY CHECKED', 'ent_qtychecked', 'number', $v('qtyChecked', ''), 'step="any" min="0" max="' . h($fiCheckRemaining) . '" placeholder="Enter qty checked first" title="Cannot exceed Machining Qty Done still available to inspect (' . h(purchasing_num($fiCheckRemaining)) . ' Pcs)"')
+                . $in(4, 'PASSED', 'ent_qtypassed', 'number', $v('qtyPassed', ''), 'step="any" min="0" data-fi-lock' . $blocked)
+                . $in(4, 'REJ.', 'ent_qtyrejected', 'number', $v('qtyRejected', ''), 'step="any" min="0" data-fi-lock' . $blocked)
+                . $in(4, 'REWORK', 'ent_qtyrework', 'number', $v('qtyRework', $blocked ? '' : 0), 'step="any" min="0" data-fi-lock' . $blocked)
                 . $in(4, 'INSPECTOR', 'ent_inspector', '', $v('inspector', ''), 'placeholder="Name"')
                 . $in(8, 'REMARKS', 'ent_remarks', '', $v('remarks', ''), 'placeholder="Rejection reason if any"')
                 . $fiHint
@@ -1361,7 +1361,7 @@ r.addEventListener("input",function(){manualRej=true;});lock();})();</script>';
         // an already-logged entry's own saved value) - Job Order Purchase is the customer's own PO
         // reference against that SO, Job Order Sales is the SO's own id.
         $so = !empty($jc['soId']) ? db_find('saleOrders', $jc['soId']) : null;
-        return $h . $in(4, 'QTY DISPATCHED', 'ent_qty', 'number', $v('qtyProduced', $dispatchRemaining), 'min="1" max="' . h($dispatchRemaining) . '" title="Enter 1 to ' . h($dispatchRemaining) . ' Pcs - cannot exceed the Finished Goods Stock still available to dispatch"')
+        return $h . $in(4, 'QTY DISPATCHED', 'ent_qty', 'number', $v('qtyProduced', $dispatchRemaining), 'step="any" min="0" max="' . h($dispatchRemaining) . '" title="Up to ' . h($dispatchRemaining) . ' Pcs - cannot exceed the Finished Goods Stock still available to dispatch"')
             . $in(4, 'VEHICLE NO', 'ent_vehicle', '', $v('vehicleNo', ''), 'placeholder="TN-38-AB-1234"')
             . $in(4, 'DRIVER NAME', 'ent_driver', '', $v('driverName', ''), 'placeholder="Driver name"')
             . $in(4, 'JOB ORDER PURCHASE', 'ent_joOrderPurchase', '', $v('jobOrderPurchase', (string)($so['clientPO'] ?? '')), 'placeholder="Job Order Purchase No."')
@@ -1726,7 +1726,7 @@ function production_scrap_form_fields(string $stage, $suggestedQty, array $v = [
       . '<div class="col-6"><label class="form-label">STAGE</label><input class="form-control" value="' . h($stage) . '" disabled></div>
       <div class="col-6"><label class="form-label">DATE</label><input type="date" class="form-control" name="scrapDate" value="' . h($v['scrapDate'] ?? today()) . '"></div>
       <div class="col-6"><label class="form-label">SCRAP TYPE</label><select class="form-select" name="scrapType" ' . managed_select_attrs('scrapTypes') . '>' . $types . '</select></div>
-      <div class="col-6"><label class="form-label">QTY (Pcs)</label><input type="number" class="form-control" name="scrapQty" value="' . h($v['scrapQty'] ?? ($suggestedQty ?: 0)) . '"></div>
+      <div class="col-6"><label class="form-label">QTY (Pcs)</label><input type="number" step="any" min="0" class="form-control" name="scrapQty" value="' . h($v['scrapQty'] ?? ($suggestedQty ?: 0)) . '"></div>
       <div class="col-6"><label class="form-label">WEIGHT (Kg)</label><input type="number" step="0.1" class="form-control" name="scrapWeight" value="' . h($v['scrapWeight'] ?? 5) . '"></div>
       <div class="col-12"><label class="form-label">STATUS</label><select class="form-select" name="scrapStatus">' . $sopts . '</select></div>
     </div>';
@@ -1795,7 +1795,6 @@ function production_check_numbers(array $spec): array {
         elseif ($whole && $v <= 0 && !$allowZero) $errs[] = $label . ' must be greater than 0';
         elseif ($v < 0) $errs[] = $label . ' cannot be negative';
         elseif ($v > 100000000) $errs[] = $label . ' is too large';
-        elseif ($whole && $v != floor($v)) $errs[] = $label . ' must be a whole number';
     }
     return $errs;
 }

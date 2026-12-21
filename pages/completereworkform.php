@@ -143,17 +143,17 @@ layout_start('rework');
         </div>
         <div class="col-4">
           <label class="form-label">QTY TO CHECK (this batch)</label>
-          <input type="number" class="form-control" id="rcChecked" name="rcQtyChecked" value="<?= h(is_post() ? post('rcQtyChecked') : $remaining) ?>" min="1" max="<?= h($remaining) ?>" placeholder="Enter qty to check first">
+          <input type="number" step="any" class="form-control" id="rcChecked" name="rcQtyChecked" value="<?= h(is_post() ? post('rcQtyChecked') : $remaining) ?>" min="0" max="<?= h($remaining) ?>" placeholder="Enter qty to check first">
           <div id="rcCheckedErr" class="invalid-feedback" style="display:none;font-size:11.5px;color:var(--pp-red);margin-top:4px"></div>
         </div>
         <div class="col-4">
           <label class="form-label">QTY RECOVERED (OK) — will be added to production</label>
-          <input type="number" class="form-control" id="rcRecovered" name="rcQtyRecovered" value="<?= h(is_post() ? post('rcQtyRecovered') : $remaining) ?>" min="0" max="<?= h($remaining) ?>">
+          <input type="number" step="any" class="form-control" id="rcRecovered" name="rcQtyRecovered" value="<?= h(is_post() ? post('rcQtyRecovered') : $remaining) ?>" min="0" max="<?= h($remaining) ?>">
           <div id="rcRecoveredErr" class="invalid-feedback" style="display:none;font-size:11.5px;color:var(--pp-red);margin-top:4px"></div>
         </div>
         <div class="col-4">
           <label class="form-label">QTY SCRAPPED (Not Recoverable)</label>
-          <input type="number" class="form-control" id="rcScrapped" name="rcQtyScrapped" value="<?= h(is_post() ? post('rcQtyScrapped') : 0) ?>" min="0" max="<?= h($remaining) ?>">
+          <input type="number" step="any" class="form-control" id="rcScrapped" name="rcQtyScrapped" value="<?= h(is_post() ? post('rcQtyScrapped') : 0) ?>" min="0" max="<?= h($remaining) ?>">
           <div id="rcScrappedErr" class="invalid-feedback" style="display:none;font-size:11.5px;color:var(--pp-red);margin-top:4px"></div>
         </div>
         <div class="col-12"><label class="form-label">COMPLETION NOTES</label><input class="form-control" name="rcNotes" placeholder="Optional notes" value="<?= h(is_post() ? post('rcNotes') : '') ?>"></div>
@@ -185,7 +185,7 @@ layout_start('rework');
       var manualSplit = false;
       function validate() {
         var c = num(chk), r = num(rec), s = num(scr), ok = true;
-        if (c <= 0 || c > remaining) { markInvalid(chk, chkErr, 'Enter 1 to ' + remaining + ' pcs still remaining in this rework.'); ok = false; }
+        if (c <= 0 || c > remaining) { markInvalid(chk, chkErr, 'Enter a quantity greater than 0 up to ' + remaining + ' pcs still remaining in this rework.'); ok = false; }
         else markValid(chk, chkErr);
         if (ok && Math.abs(r + s - c) > 0.0001) {
           markInvalid(rec, recErr, 'Recovered + Scrapped (' + (r + s) + ') must add up to exactly the Qty to Check (' + c + ').');

@@ -58,7 +58,7 @@ layout_start('saleorders');
       <div id="soFormError" class="pp-flash pp-flash-error" style="display:none;animation:none"></div>
       <div class="row g-3">
         <div class="col-12"><label class="form-label">CUSTOMER *</label>
-          <select class="form-select" name="soCustomer">
+          <select class="form-select" name="soCustomer" data-searchable="1" data-search-placeholder="Type to search customer…">
             <option value="" disabled <?= $g('customerId') === '' ? 'selected' : '' ?>>Select Customer...</option>
             <?php foreach ($custs as $c): ?><option value="<?= h($c['id']) ?>" <?= $g('customerId') === $c['id'] ? 'selected' : '' ?>><?= h($c['name'] ?? '') ?></option><?php endforeach; ?>
           </select>
@@ -123,7 +123,7 @@ $soUnitOptions = stock_unit_options();
                   <td><input class="form-control so-line-revision" name="soLineRevision[]" maxlength="50" value="<?= h($l['revisionNo'] ?? '') ?>" placeholder="e.g. Rev-A"></td>
                   <td><input class="form-control so-line-drawing" name="soLineDrawing[]" maxlength="100" value="<?= h($l['drawingNo'] ?? '') ?>"></td>
                   <td><input class="form-control so-line-clientpo" name="soLineClientPO[]" maxlength="100" placeholder="Client's PO ref." value="<?= h($l['clientPO'] ?? '') ?>"></td>
-                  <td><input type="number" step="1" min="1" class="form-control so-line-qty" name="soLineQty[]" value="<?= h($l['qty'] ?? '') ?>" placeholder="0" onkeydown="if(['.', 'e', 'E', '-', '+'].includes(event.key)) event.preventDefault();"></td>
+                  <td><input type="number" step="any" min="0" class="form-control so-line-qty" name="soLineQty[]" value="<?= h($l['qty'] ?? '') ?>" placeholder="0" onkeydown="if(['e', 'E', '-', '+'].includes(event.key)) event.preventDefault();"></td>
                   <?php
                     $lineUnit = (string)($l['unit'] ?? '');
                     $lineUnitOpts = $soUnitOptions;
@@ -295,7 +295,7 @@ $soUnitOptions = stock_unit_options();
           '<td><input class="form-control so-line-revision" name="soLineRevision[]" maxlength="50" placeholder="e.g. Rev-A" value="' + escapeHtml(l.revisionNo) + '"></td>' +
           '<td><input class="form-control so-line-drawing" name="soLineDrawing[]" maxlength="100" value="' + escapeHtml(l.drawingNo) + '"></td>' +
           '<td><input class="form-control so-line-clientpo" name="soLineClientPO[]" maxlength="100" placeholder="Client\'s PO ref." value="' + escapeHtml(l.clientPO) + '"></td>' +
-          '<td><input type="number" step="1" min="1" class="form-control so-line-qty" name="soLineQty[]" placeholder="0" value="' + escapeHtml(l.qty) + '"></td>' +
+          '<td><input type="number" step="any" min="0" class="form-control so-line-qty" name="soLineQty[]" placeholder="0" value="' + escapeHtml(l.qty) + '" onkeydown="if([\'e\', \'E\', \'-\', \'+\'].includes(event.key)) event.preventDefault();"></td>' +
           '<td><select class="form-select so-line-unit" name="soLineUnit[]" data-manage="materialUnits" data-manage-url="<?= h(url('optionlist')) ?>" data-csrf="<?= h(csrf_token()) ?>">' + unitOptionsHtml(l.unit || '') + '</select></td>' +
           '<td><input type="number" step="any" min="0" class="form-control so-line-rate" name="soLineRate[]" placeholder="0.00" value="' + escapeHtml(l.rate) + '"></td>' +
           '<td><select class="form-select so-line-gst" title="This line\'s own GST % — automatically split equally into CGST and SGST for this line">' + gstOptionsHtml(l.gst || currentGstPct()) + '</select></td>' +
@@ -562,8 +562,8 @@ $soUnitOptions = stock_unit_options();
           }
           hasCompanyLine = true;
           if (!l.item) { showError('Line ' + n + ': item / product description is required.'); return; }
-          if (l.qty === '' || l.qty.indexOf('.') !== -1 || isNaN(l.qty) || !/^\d+$/.test(l.qty) || parseInt(l.qty, 10) <= 0) {
-            showError('Line ' + n + ': quantity must not contain decimal values and must be greater than 0.');
+          if (l.qty === '' || isNaN(l.qty) || parseFloat(l.qty) <= 0) {
+            showError('Line ' + n + ': quantity must be greater than 0.');
             return;
           }
           if (l.rate === '' || isNaN(l.rate) || parseFloat(l.rate) < 0) {

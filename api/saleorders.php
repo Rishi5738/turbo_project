@@ -114,12 +114,12 @@ function saleorders_api_validate_lines(array $in): array {
         if ($drawingNo !== '' && mb_strlen($drawingNo) > 100) { $error = "Line $n: drawing no. must be at most 100 characters"; break; }
         if ($clientPO !== '' && mb_strlen($clientPO) > 100) { $error = "Line $n: client PO number must be at most 100 characters"; break; }
         if ($unit !== '' && mb_strlen($unit) > 20) { $error = "Line $n: unit must be at most 20 characters"; break; }
-        if ($qtyRaw === '' || !is_numeric($qtyRaw) || str_contains($qtyRaw, '.') || !preg_match('/^\d+$/', $qtyRaw) || (int)$qtyRaw <= 0) {
-            $error = "Line $n: quantity must be a whole number greater than 0"; break;
+        if ($qtyRaw === '' || !is_numeric($qtyRaw) || (float)$qtyRaw <= 0 || (float)$qtyRaw > 9999999999) {
+            $error = "Line $n: quantity must be greater than 0"; break;
         }
         if ($e = sales_check_num($rateRaw, "Line $n rate", 0, 9999999999)) { $error = $e; break; }
         if ($gstRaw !== '' && ($e = sales_check_num($gstRaw, "Line $n GST %", 0, 100))) { $error = $e; break; }
-        $lines[] = ['type' => 'company', 'item' => $item, 'hsn' => $hsn, 'revisionNo' => $revisionNo, 'drawingNo' => $drawingNo, 'clientPO' => $clientPO, 'qty' => (int)$qtyRaw, 'unit' => $unit, 'rate' => (float)$rateRaw, 'gstPct' => $gstRaw !== '' ? (float)$gstRaw : 0.0];
+        $lines[] = ['type' => 'company', 'item' => $item, 'hsn' => $hsn, 'revisionNo' => $revisionNo, 'drawingNo' => $drawingNo, 'clientPO' => $clientPO, 'qty' => (float)$qtyRaw, 'unit' => $unit, 'rate' => (float)$rateRaw, 'gstPct' => $gstRaw !== '' ? (float)$gstRaw : 0.0];
     }
     if (!$error && !$lines) $error = 'Please add at least one line item';
     if (!$error && $lines && !array_filter($lines, fn($l) => $l['type'] === 'company')) {

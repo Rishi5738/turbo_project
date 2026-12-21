@@ -204,7 +204,7 @@ $p = paginate($filtered, 10);
             </div>
             <div class="col-4">
               <label class="form-label" style="font-weight:600;font-size:12px;">QTY (PCS)</label>
-              <input type="number" min="0" step="1" class="form-control" name="qtyPcs" id="smQty">
+              <input type="number" min="0" step="any" class="form-control" name="qtyPcs" id="smQty">
             </div>
             <div class="col-4">
               <label class="form-label" style="font-weight:600;font-size:12px;">WEIGHT (KG)</label>

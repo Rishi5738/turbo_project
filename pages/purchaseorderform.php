@@ -127,7 +127,7 @@ layout_start('purchaseorders');
         </div>
 
         <div class="col-12 mt-2"><div class="nav-section" style="margin:0 0 4px">Vendor Details</div></div>
-        <div class="col-4"><label class="form-label">CONTACT PERSON *</label><input class="form-control" name="poVendorContact" id="poVendorContact" value="<?= h($vendorDetails['contactPerson']) ?>" placeholder="Contact person name"></div>
+        <div class="col-4"><label class="form-label">CONTACT PERSON</label><input class="form-control" name="poVendorContact" id="poVendorContact" value="<?= h($vendorDetails['contactPerson']) ?>" placeholder="Contact person name"></div>
         <div class="col-4"><label class="form-label">EMAIL *</label><input type="email" class="form-control" name="poVendorEmail" id="poVendorEmail" value="<?= h($vendorDetails['email']) ?>" placeholder="email@company.com"></div>
         <div class="col-4"><label class="form-label">ALTERNATE PHONE</label><input class="form-control" name="poVendorAltPhone" id="poVendorAltPhone" maxlength="10" inputmode="numeric" value="<?= h($vendorDetails['altPhone']) ?>" placeholder="Optional 10-digit mobile number"></div>
         <div class="col-6"><label class="form-label">GSTIN *</label><input class="form-control mono" name="poVendorGstin" id="poVendorGstin" maxlength="15" value="<?= h($vendorDetails['gstin']) ?>" placeholder="33AAACA1234B1Z9"></div>
@@ -721,7 +721,6 @@ layout_start('purchaseorders');
         var vcity = vdFields.city.value.trim();
         var vstate = vdFields.state.value.trim();
         var vpin = vdFields.pincode.value.trim();
-        if (!vc) { showError('Vendor Contact Person is required.'); return; }
         if (!vemail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(vemail)) { showError('Please enter a valid vendor email address.'); return; }
         if (valt && !/^\d{10}$/.test(valt)) { showError('Vendor Alternate Phone must be exactly 10 digits.'); return; }
         if (!vgstin || !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(vgstin.toUpperCase())) { showError('Please enter a valid 15-character vendor GSTIN.'); return; }
